@@ -35,7 +35,14 @@ typedef struct {
     /* internal state */
     bool halted;
     bool wait_irq;     /* CWAI/SYNC waiting */
+    bool cwai;         /* true if waiting due to CWAI (regs pre-pushed) */
     uint64_t cycles;   /* total cycle count */
+
+    /* interrupt lines (active when true) */
+    bool irq_line;
+    bool firq_line;
+    bool nmi_pending;
+    bool nmi_armed;    /* NMI only active after S is first loaded */
 
     struct bus_t *bus;  /* pointer to memory bus */
 } cpu_t;
@@ -63,5 +70,10 @@ enum {
 void cpu_init(cpu_t *cpu, struct bus_t *bus);
 void cpu_reset(cpu_t *cpu);
 int  cpu_step(cpu_t *cpu);  /* execute one instruction, return cycles */
+
+/* External interrupt requests */
+void cpu_set_irq(cpu_t *cpu, bool active);
+void cpu_set_firq(cpu_t *cpu, bool active);
+void cpu_trigger_nmi(cpu_t *cpu);
 
 #endif /* CPU_H */

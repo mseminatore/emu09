@@ -6,33 +6,44 @@
 #include "monitor.h"
 #include "loader.h"
 #include "devices/uart.h"
+#include "coco.h"
+#ifdef EMU09_SDL
+#include "devices/sdl_display.h"
+#endif
 
 static void usage(const char *prog) {
     fprintf(stderr, "Usage: %s [options] [file]\n", prog);
     fprintf(stderr, "Options:\n");
-    fprintf(stderr, "  -hex          Force Intel HEX format\n");
-    fprintf(stderr, "  -bin          Force DECB .bin format\n");
-    fprintf(stderr, "  -exec ADDR   Set execution address (hex)\n");
-    fprintf(stderr, "  -h            Show this help\n");
+    fprintf(stderr, "  -hex            Force Intel HEX format\n");
+    fprintf(stderr, "  -bin            Force DECB .bin format\n");
+    fprintf(stderr, "  -exec ADDR     Set execution address (hex)\n");
+    fprintf(stderr, "  -coco           Enable CoCo hardware emulation\n");
+    fprintf(stderr, "  -basic FILE    Load Color BASIC ROM at $A000\n");
+    fprintf(stderr, "  -extbasic FILE Load Extended BASIC ROM at $8000\n");
+    fprintf(stderr, "  -rom FILE ADDR Load ROM file at address (hex)\n");
+    fprintf(stderr, "  -h              Show this help\n");
 }
 
 int main(int argc, char *argv[]) {
     bus_t bus;
     cpu_t cpu;
     uart_t uart;
+    coco_t coco = {0};
     monitor_t mon;
 
-    bus_init(&bus);
-    uart_init(&uart, &bus, UART_DEFAULT_BASE);
-    cpu_init(&cpu, &bus);
-    cpu_reset(&cpu);
-    monitor_init(&mon, &cpu, &bus);
-
+    bool coco_mode = false;
     load_format_t fmt = LOAD_FMT_AUTO;
     const char *filename = NULL;
     uint16_t exec_addr = 0;
     bool has_exec = false;
 
+    /* ROM loading info (deferred until after bus init) */
+    const char *basic_rom = NULL;
+    const char *extbasic_rom = NULL;
+    const char *rom_file = NULL;
+    uint16_t rom_addr = 0;
+
+    /* First pass: parse args */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-hex") == 0) {
             fmt = LOAD_FMT_IHEX;
@@ -42,12 +53,50 @@ int main(int argc, char *argv[]) {
             i++;
             exec_addr = (uint16_t)strtoul(argv[i], NULL, 16);
             has_exec = true;
+        } else if (strcmp(argv[i], "-coco") == 0) {
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-basic") == 0 && i + 1 < argc) {
+            basic_rom = argv[++i];
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-extbasic") == 0 && i + 1 < argc) {
+            extbasic_rom = argv[++i];
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-rom") == 0 && i + 2 < argc) {
+            rom_file = argv[++i];
+            rom_addr = (uint16_t)strtoul(argv[++i], NULL, 16);
         } else if (strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
             return 0;
         } else {
             filename = argv[i];
         }
+    }
+
+    /* Initialize bus and devices */
+    bus_init(&bus);
+
+    if (coco_mode) {
+        coco_init(&coco, &cpu, &bus);
+        cpu_init(&cpu, &bus);
+
+        /* Load ROMs */
+        if (basic_rom)
+            coco_load_rom_file(&coco, basic_rom, 0xA000);
+        if (extbasic_rom)
+            coco_load_rom_file(&coco, extbasic_rom, 0x8000);
+        if (rom_file)
+            coco_load_rom_file(&coco, rom_file, rom_addr);
+
+        /* Reset CPU after ROMs are loaded so vectors are valid */
+        cpu_reset(&cpu);
+
+        monitor_init(&mon, &cpu, &bus);
+        mon.coco = &coco;
+    } else {
+        uart_init(&uart, &bus, UART_DEFAULT_BASE);
+        cpu_init(&cpu, &bus);
+        cpu_reset(&cpu);
+        monitor_init(&mon, &cpu, &bus);
     }
 
     if (filename) {
@@ -69,6 +118,11 @@ int main(int argc, char *argv[]) {
 
     monitor_install_signal_handler(&mon);
     monitor_run(&mon);
+
+#ifdef EMU09_SDL
+    if (coco_mode && coco.sdl_display)
+        sdl_display_shutdown(coco.sdl_display);
+#endif
 
     return 0;
 }

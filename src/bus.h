@@ -11,6 +11,8 @@
 typedef uint8_t (*device_read_fn)(void *ctx, uint16_t addr);
 typedef void    (*device_write_fn)(void *ctx, uint16_t addr, uint8_t val);
 
+#define BUS_MAX_ROM_REGIONS 8
+
 typedef struct {
     uint16_t start;
     uint16_t end;       /* inclusive */
@@ -19,10 +21,17 @@ typedef struct {
     device_write_fn write;
 } bus_device_t;
 
+typedef struct {
+    uint16_t start;
+    uint16_t end;       /* inclusive */
+} bus_rom_region_t;
+
 typedef struct bus_t {
     uint8_t ram[BUS_MEM_SIZE];
     bus_device_t devices[BUS_MAX_DEVICES];
     int device_count;
+    bus_rom_region_t rom_regions[BUS_MAX_ROM_REGIONS];
+    int rom_count;
 } bus_t;
 
 void     bus_init(bus_t *bus);
@@ -32,5 +41,9 @@ uint8_t  bus_read8(bus_t *bus, uint16_t addr);
 void     bus_write8(bus_t *bus, uint16_t addr, uint8_t val);
 uint16_t bus_read16(bus_t *bus, uint16_t addr);
 void     bus_write16(bus_t *bus, uint16_t addr, uint16_t val);
+
+/* ROM region support */
+bool     bus_load_rom(bus_t *bus, uint16_t start, const uint8_t *data, uint16_t size);
+bool     bus_is_rom(bus_t *bus, uint16_t addr);
 
 #endif /* BUS_H */

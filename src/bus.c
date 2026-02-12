@@ -4,6 +4,7 @@
 void bus_init(bus_t *bus) {
     memset(bus->ram, 0, BUS_MEM_SIZE);
     bus->device_count = 0;
+    bus->rom_count = 0;
 }
 
 bool bus_register_device(bus_t *bus, uint16_t start, uint16_t end,
@@ -34,6 +35,11 @@ void bus_write8(bus_t *bus, uint16_t addr, uint8_t val) {
             return;
         }
     }
+    /* ROM protection: silently ignore writes to ROM regions */
+    for (int i = 0; i < bus->rom_count; i++) {
+        if (addr >= bus->rom_regions[i].start && addr <= bus->rom_regions[i].end)
+            return;
+    }
     bus->ram[addr] = val;
 }
 
@@ -46,4 +52,22 @@ uint16_t bus_read16(bus_t *bus, uint16_t addr) {
 void bus_write16(bus_t *bus, uint16_t addr, uint16_t val) {
     bus_write8(bus, addr, (uint8_t)(val >> 8));
     bus_write8(bus, (uint16_t)(addr + 1), (uint8_t)(val & 0xFF));
+}
+
+bool bus_load_rom(bus_t *bus, uint16_t start, const uint8_t *data, uint16_t size) {
+    if (bus->rom_count >= BUS_MAX_ROM_REGIONS)
+        return false;
+    memcpy(&bus->ram[start], data, size);
+    bus_rom_region_t *r = &bus->rom_regions[bus->rom_count++];
+    r->start = start;
+    r->end = (uint16_t)(start + size - 1);
+    return true;
+}
+
+bool bus_is_rom(bus_t *bus, uint16_t addr) {
+    for (int i = 0; i < bus->rom_count; i++) {
+        if (addr >= bus->rom_regions[i].start && addr <= bus->rom_regions[i].end)
+            return true;
+    }
+    return false;
 }

@@ -434,16 +434,6 @@ static bool branch_cond(cpu_t *cpu, uint8_t cond) {
 */
 typedef enum { MODE_IMM, MODE_DIR, MODE_IDX, MODE_EXT } addr_mode_t;
 
-static addr_mode_t decode_mode(uint8_t opcode) {
-    switch (opcode & 0x30) {
-    case 0x00: return MODE_IMM;
-    case 0x10: return MODE_DIR;
-    case 0x20: return MODE_IDX;
-    case 0x30: return MODE_EXT;
-    }
-    return MODE_EXT;
-}
-
 static uint16_t effective_addr(cpu_t *cpu, addr_mode_t mode, int *extra) {
     *extra = 0;
     switch (mode) {
@@ -452,15 +442,6 @@ static uint16_t effective_addr(cpu_t *cpu, addr_mode_t mode, int *extra) {
     case MODE_EXT: return ea_extended(cpu);
     default:       return 0; /* immediate — handled separately */
     }
-}
-
-static uint8_t read_operand8(cpu_t *cpu, addr_mode_t mode, int *extra) {
-    if (mode == MODE_IMM) {
-        *extra = 0;
-        return fetch8(cpu);
-    }
-    uint16_t ea = effective_addr(cpu, mode, extra);
-    return bus_read8(cpu->bus, ea);
 }
 
 static uint16_t read_operand16(cpu_t *cpu, addr_mode_t mode, int *extra) {
@@ -485,12 +466,93 @@ void cpu_reset(cpu_t *cpu) {
     cpu->cc = CC_I | CC_F;
     cpu->halted = false;
     cpu->wait_irq = false;
+    cpu->cwai = false;
+    cpu->irq_line = false;
+    cpu->firq_line = false;
+    cpu->nmi_pending = false;
+    cpu->nmi_armed = false;
     cpu->pc = bus_read16(cpu->bus, 0xFFFE);
 }
 
+void cpu_set_irq(cpu_t *cpu, bool active) {
+    cpu->irq_line = active;
+    if (active && cpu->wait_irq)
+        cpu->wait_irq = false;
+}
+
+void cpu_set_firq(cpu_t *cpu, bool active) {
+    cpu->firq_line = active;
+    if (active && cpu->wait_irq)
+        cpu->wait_irq = false;
+}
+
+void cpu_trigger_nmi(cpu_t *cpu) {
+    if (cpu->nmi_armed) {
+        cpu->nmi_pending = true;
+        if (cpu->wait_irq)
+            cpu->wait_irq = false;
+    }
+}
+
+static int handle_interrupts(cpu_t *cpu) {
+    /* NMI — highest priority, edge-triggered */
+    if (cpu->nmi_pending) {
+        cpu->nmi_pending = false;
+        if (!cpu->cwai) {
+            CC_SET(cpu, CC_E);
+            push_regs(cpu, &cpu->s, 0xFF, true);
+        }
+        cpu->cwai = false;
+        CC_SET(cpu, CC_I);
+        CC_SET(cpu, CC_F);
+        cpu->pc = bus_read16(cpu->bus, 0xFFFC);
+        return 19;
+    }
+
+    /* FIRQ — level-triggered */
+    if (cpu->firq_line && !CC_TST(cpu, CC_F)) {
+        if (!cpu->cwai) {
+            CC_CLR(cpu, CC_E);
+            push16(cpu, &cpu->s, cpu->pc);
+            push8(cpu, &cpu->s, cpu->cc);
+        }
+        cpu->cwai = false;
+        CC_SET(cpu, CC_I);
+        CC_SET(cpu, CC_F);
+        cpu->pc = bus_read16(cpu->bus, 0xFFF6);
+        return 10;
+    }
+
+    /* IRQ — level-triggered */
+    if (cpu->irq_line && !CC_TST(cpu, CC_I)) {
+        if (!cpu->cwai) {
+            CC_SET(cpu, CC_E);
+            push_regs(cpu, &cpu->s, 0xFF, true);
+        }
+        cpu->cwai = false;
+        CC_SET(cpu, CC_I);
+        cpu->pc = bus_read16(cpu->bus, 0xFFF8);
+        return 19;
+    }
+
+    return 0;
+}
+
 int cpu_step(cpu_t *cpu) {
-    if (cpu->halted || cpu->wait_irq)
+    if (cpu->halted)
         return 1;
+
+    /* When waiting (SYNC/CWAI), still advance cycles but don't execute */
+    if (cpu->wait_irq) {
+        cpu->cycles += 1;
+        return 1;
+    }
+
+    int irq_cycles = handle_interrupts(cpu);
+    if (irq_cycles > 0) {
+        cpu->cycles += (uint64_t)irq_cycles;
+        return irq_cycles;
+    }
 
     uint8_t opcode = fetch8(cpu);
     int cycles = 0;
@@ -571,6 +633,7 @@ int cpu_step(cpu_t *cpu) {
         case 0xFE: mode = MODE_EXT;
         do_lds:
             cpu->s = op_ld16(cpu, read_operand16(cpu, mode, &extra));
+            cpu->nmi_armed = true;
             cycles = (mode == MODE_IMM ? 4 : (mode == MODE_DIR ? 6 : (mode == MODE_IDX ? 6 + extra : 7)));
             return cycles;
 
@@ -810,6 +873,7 @@ int cpu_step(cpu_t *cpu) {
         cpu->cc &= fetch8(cpu);
         CC_SET(cpu, CC_E);
         push_regs(cpu, &cpu->s, 0xFF, true);
+        cpu->cwai = true;
         cpu->wait_irq = true;
         cycles = 20; break;
     case 0x3D: /* MUL */

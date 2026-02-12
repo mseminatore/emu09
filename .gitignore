@@ -1,5 +1,7 @@
 # Project files
 build/
+*.rom
+roms/
 
 # Prerequisites
 *.d

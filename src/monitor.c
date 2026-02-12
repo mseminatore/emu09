@@ -6,6 +6,7 @@
 #include "monitor.h"
 #include "disasm.h"
 #include "loader.h"
+#include "coco.h"
 
 static volatile sig_atomic_t break_requested = 0;
 static monitor_t *active_monitor = NULL;
@@ -25,6 +26,7 @@ void monitor_init(monitor_t *mon, cpu_t *cpu, bus_t *bus) {
     mon->bus = bus;
     mon->bp_count = 0;
     mon->running = false;
+    mon->coco = NULL;
     memset(mon->bp_active, 0, sizeof(mon->bp_active));
 }
 
@@ -177,8 +179,10 @@ static void cmd_go(monitor_t *mon, const char *args) {
     }
 
     printf("Running from $%04X... (Ctrl+C to break)\n", mon->cpu->pc);
+    fflush(stdout);
     mon->running = true;
     break_requested = 0;
+    int step_count = 0;
 
     while (mon->running && !break_requested) {
         if (check_breakpoint(mon, mon->cpu->pc)) {
@@ -186,6 +190,17 @@ static void cmd_go(monitor_t *mon, const char *args) {
             break;
         }
         cpu_step(mon->cpu);
+        step_count++;
+        /* Only check coco_tick every 256 steps to reduce overhead */
+        if (mon->coco && (step_count & 0xFF) == 0) {
+            coco_tick((coco_t *)mon->coco);
+#ifdef EMU09_SDL
+            if (((coco_t *)mon->coco)->sdl_quit) {
+                printf("SDL window closed\n");
+                break;
+            }
+#endif
+        }
         if (mon->cpu->halted) {
             printf("CPU halted at $%04X\n", mon->cpu->pc);
             break;
@@ -286,7 +301,7 @@ static void cmd_load(monitor_t *mon, const char *args) {
     }
 }
 
-static void cmd_help(void) {
+static void cmd_help(monitor_t *mon) {
     printf("EMU09 Monitor Commands:\n");
     printf("  r               Show registers\n");
     printf("  r <reg> <val>   Set register (hex value)\n");
@@ -301,6 +316,54 @@ static void cmd_help(void) {
     printf("  l <file>        Load file (auto-detect format)\n");
     printf("  q               Quit\n");
     printf("  h               This help\n");
+    if (mon->coco) {
+        printf("CoCo Commands:\n");
+        printf("  v               Refresh VDG display\n");
+        printf("  sam             Show SAM register state\n");
+        printf("  pia             Show PIA0/PIA1 state\n");
+    }
+}
+
+static void cmd_vdg_refresh(monitor_t *mon) {
+    if (!mon->coco) {
+        printf("Not in CoCo mode\n");
+        return;
+    }
+    coco_t *c = (coco_t *)mon->coco;
+    c->vdg.dirty = true;
+    vdg_refresh(&c->vdg, mon->bus, &c->sam);
+}
+
+static void cmd_sam_status(monitor_t *mon) {
+    if (!mon->coco) {
+        printf("Not in CoCo mode\n");
+        return;
+    }
+    sam_t *sam = &((coco_t *)mon->coco)->sam;
+    printf("SAM Register: $%04X\n", sam->reg);
+    printf("  Video mode (V0-V2): %d\n", sam_get_video_mode(sam));
+    printf("  Video base (F0-F6): $%04X\n", sam_get_video_base(sam));
+    printf("  Memory size (M0-M1): %d\n", sam_get_memory_size(sam));
+    printf("  CPU rate (R0-R1): %d\n", sam_get_cpu_rate(sam));
+    printf("  All-RAM mode (P1): %s\n", sam_get_all_ram(sam) ? "YES" : "NO");
+}
+
+static void cmd_pia_status(monitor_t *mon) {
+    if (!mon->coco) {
+        printf("Not in CoCo mode\n");
+        return;
+    }
+    coco_t *c = (coco_t *)mon->coco;
+
+    printf("PIA0 ($FF00-$FF03):\n");
+    printf("  DDRA=%02X ORA=%02X CRA=%02X\n", c->pia0.ddra, c->pia0.ora, c->pia0.cra);
+    printf("  DDRB=%02X ORB=%02X CRB=%02X\n", c->pia0.ddrb, c->pia0.orb, c->pia0.crb);
+    printf("  IRQA=%d IRQB=%d\n", (c->pia0.cra >> 7) & 1, (c->pia0.crb >> 7) & 1);
+
+    printf("PIA1 ($FF20-$FF23):\n");
+    printf("  DDRA=%02X ORA=%02X CRA=%02X\n", c->pia1.ddra, c->pia1.ora, c->pia1.cra);
+    printf("  DDRB=%02X ORB=%02X CRB=%02X\n", c->pia1.ddrb, c->pia1.orb, c->pia1.crb);
+    printf("  IRQA=%d IRQB=%d\n", (c->pia1.cra >> 7) & 1, (c->pia1.crb >> 7) & 1);
 }
 
 void monitor_run(monitor_t *mon) {
@@ -343,7 +406,10 @@ void monitor_run(monitor_t *mon) {
             cmd_memory(mon, args);
             break;
         case 's': case 'S':
-            cmd_step(mon);
+            if ((cmd[1] == 'a' || cmd[1] == 'A') && (cmd[2] == 'm' || cmd[2] == 'M'))
+                cmd_sam_status(mon);
+            else
+                cmd_step(mon);
             break;
         case 'g': case 'G':
             cmd_go(mon, args);
@@ -362,11 +428,20 @@ void monitor_run(monitor_t *mon) {
         case 'l': case 'L':
             cmd_load(mon, args);
             break;
+        case 'v': case 'V':
+            cmd_vdg_refresh(mon);
+            break;
         case 'q': case 'Q':
             printf("Bye!\n");
             return;
+        case 'p': case 'P':
+            if ((cmd[1] == 'i' || cmd[1] == 'I') && (cmd[2] == 'a' || cmd[2] == 'A'))
+                cmd_pia_status(mon);
+            else
+                printf("Unknown command. Type 'h' for help.\n");
+            break;
         case 'h': case 'H': case '?':
-            cmd_help();
+            cmd_help(mon);
             break;
         default:
             printf("Unknown command '%c'. Type 'h' for help.\n", cmd[0]);
