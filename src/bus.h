@@ -1,0 +1,36 @@
+#ifndef BUS_H
+#define BUS_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#define BUS_MEM_SIZE  0x10000  /* 64KB */
+#define BUS_MAX_DEVICES 16
+
+/* Device read/write callbacks */
+typedef uint8_t (*device_read_fn)(void *ctx, uint16_t addr);
+typedef void    (*device_write_fn)(void *ctx, uint16_t addr, uint8_t val);
+
+typedef struct {
+    uint16_t start;
+    uint16_t end;       /* inclusive */
+    void *ctx;
+    device_read_fn read;
+    device_write_fn write;
+} bus_device_t;
+
+typedef struct bus_t {
+    uint8_t ram[BUS_MEM_SIZE];
+    bus_device_t devices[BUS_MAX_DEVICES];
+    int device_count;
+} bus_t;
+
+void     bus_init(bus_t *bus);
+bool     bus_register_device(bus_t *bus, uint16_t start, uint16_t end,
+                             void *ctx, device_read_fn read, device_write_fn write);
+uint8_t  bus_read8(bus_t *bus, uint16_t addr);
+void     bus_write8(bus_t *bus, uint16_t addr, uint8_t val);
+uint16_t bus_read16(bus_t *bus, uint16_t addr);
+void     bus_write16(bus_t *bus, uint16_t addr, uint16_t val);
+
+#endif /* BUS_H */
