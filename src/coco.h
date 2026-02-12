@@ -30,8 +30,7 @@ typedef struct {
     uint64_t   last_frame_cycles;  /* cycle count at last frame */
     bool       vdg_enabled;        /* whether to render VDG output */
     bool       refresh_pending;    /* display refresh deferred until after FIRQ */
-    uint8_t    vdg_latched_mode;   /* VDG mode set by FIRQ handler (stable) */
-    bool       in_firq_window;     /* true between vsync FIRQ and display refresh */
+    uint8_t    vdg_latched_mode;   /* VDG mode latched from PIA1 PB writes */
 
 #ifdef EMU09_SDL
     sdl_display_t *sdl_display;    /* SDL2 display window */

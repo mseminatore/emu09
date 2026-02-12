@@ -60,15 +60,20 @@ static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
     coco_t *coco = (coco_t *)ctx;
     (void)ddr;
     /*
-     * Latch VDG mode only during the FIRQ window (between vsync FIRQ and
-     * display refresh). The FIRQ handler always writes the correct VDG mode
-     * to PIA1 PB. Between FIRQs, BASIC's main loop writes 0xFF to PB which
-     * would set all VDG bits high (RG6 mode) and cause flickering.
-     * On real hardware the 0xFF is invisible because the VDG samples
-     * continuously during the active display period.
+     * Latch VDG mode from every PB write, except BASIC's idle-loop 0xFF.
+     *
+     * BASIC's main loop writes 0xFF to PIA1 PB between FIRQ handlers.
+     * With DDR=0xF8, this produces output bits 0xF8 (AG=1, GM=111, CSS=1)
+     * which is RG6 graphics mode — not the intended text mode.
+     *
+     * Filter: reject writes where all 5 VDG output bits are high (0xF8).
+     * The only real mode matching 0xF8 is PMODE 3 SCREEN 1 (RG6+CSS),
+     * but when that mode IS intended, the FIRQ handler also writes it,
+     * so the mode is already latched correctly before the idle loop runs.
      */
-    if (coco->in_firq_window) {
-        coco->vdg_latched_mode = data & 0xF8;
+    uint8_t mode = data & 0xF8;
+    if (mode != 0xF8) {
+        coco->vdg_latched_mode = mode;
     }
 }
 
@@ -93,7 +98,6 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->vdg_enabled = true;
     coco->refresh_pending = false;
     coco->vdg_latched_mode = 0;
-    coco->in_firq_window = false;
 
     /* Initialize devices and register on bus */
     pia_init(&coco->pia0, bus, 0xFF00);
@@ -152,7 +156,6 @@ void coco_tick(coco_t *coco) {
     /* Phase 2: deferred display refresh (FIRQ handler has completed) */
     if (coco->refresh_pending) {
         coco->refresh_pending = false;
-        coco->in_firq_window = false;
 
 #ifdef EMU09_SDL
         if (coco->sdl_display) {
@@ -185,9 +188,6 @@ void coco_tick(coco_t *coco) {
         /* Generate vsync — triggers PIA1 CB1 → FIRQ */
         pia_set_cb1(&coco->pia1, true);
         pia_set_cb1(&coco->pia1, false);
-
-        /* Open FIRQ window — PB writes now latch VDG mode */
-        coco->in_firq_window = true;
 
         /* Defer display refresh to next tick (after FIRQ handler runs) */
         coco->refresh_pending = true;
