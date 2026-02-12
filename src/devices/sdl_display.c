@@ -181,9 +181,6 @@ struct sdl_display {
     SDL_Renderer *renderer;
     SDL_Texture  *texture;
     uint32_t      pixels[COCO_SCREEN_W * COCO_SCREEN_H];
-    uint8_t       last_screen[512]; /* 32×16 */
-    uint8_t       last_mode;
-    bool          first_refresh;
 };
 
 sdl_display_t *sdl_display_init(void) {
@@ -225,9 +222,6 @@ sdl_display_t *sdl_display_init(void) {
         SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         COCO_SCREEN_W, COCO_SCREEN_H);
 
-    disp->first_refresh = true;
-    disp->last_mode = 0;
-    memset(disp->last_screen, 0, sizeof(disp->last_screen));
     memset(disp->pixels, 0, sizeof(disp->pixels));
 
     return disp;
@@ -306,47 +300,31 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
     for (int i = 0; i < 512; i++)
         screen[i] = bus_read8(bus, (uint16_t)(vram_base + i));
 
-    /* Only re-render pixels if content or mode changed */
-    bool changed = disp->first_refresh || disp->last_mode != vdg_mode_bits ||
-                   memcmp(screen, disp->last_screen, 512) != 0;
-
-    if (changed) {
-        memcpy(disp->last_screen, screen, 512);
-        disp->last_mode = vdg_mode_bits;
-        disp->first_refresh = false;
-
-        if (ag) {
-            /* Graphics mode — render as black for now */
-            memset(disp->pixels, 0, sizeof(disp->pixels));
-        } else {
-            /* Text / SG4 mode — 32 columns × 16 rows */
-            uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;
-            uint32_t bg = css ? COLOR_BG_CSS1 : COLOR_BG_CSS0;
-            for (int row = 0; row < 16; row++) {
-                for (int col = 0; col < 32; col++) {
-                    uint8_t byte = screen[row * 32 + col];
-                    if (byte & 0x80) {
-                        draw_sg4(disp->pixels, col, row, byte, css);
-                    } else if (byte & 0x40) {
-                        /* Inverse video */
-                        draw_char(disp->pixels, col, row, byte, bg, fg);
-                    } else {
-                        draw_char(disp->pixels, col, row, byte, fg, bg);
-                    }
+    /* Render pixel buffer from VRAM every frame */
+    if (ag) {
+        /* Graphics mode — render as black for now */
+        memset(disp->pixels, 0, sizeof(disp->pixels));
+    } else {
+        /* Text / SG4 mode — 32 columns × 16 rows */
+        uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;
+        uint32_t bg = css ? COLOR_BG_CSS1 : COLOR_BG_CSS0;
+        for (int row = 0; row < 16; row++) {
+            for (int col = 0; col < 32; col++) {
+                uint8_t byte = screen[row * 32 + col];
+                if (byte & 0x80) {
+                    draw_sg4(disp->pixels, col, row, byte, css);
+                } else if (byte & 0x40) {
+                    /* Inverse video */
+                    draw_char(disp->pixels, col, row, byte, bg, fg);
+                } else {
+                    draw_char(disp->pixels, col, row, byte, fg, bg);
                 }
             }
         }
-
-        SDL_UpdateTexture(disp->texture, NULL, disp->pixels,
-                          COCO_SCREEN_W * sizeof(uint32_t));
     }
 
-    /*
-     * Always present every frame — even when content hasn't changed.
-     * SDL2 double-buffers: after SDL_RenderPresent the backbuffer is invalid.
-     * Skipping present causes the two buffers to show different content and
-     * alternate on screen, producing visible flickering.
-     */
+    SDL_UpdateTexture(disp->texture, NULL, disp->pixels,
+                      COCO_SCREEN_W * sizeof(uint32_t));
     SDL_SetRenderDrawColor(disp->renderer, 0, 0, 0, 255);
     SDL_RenderClear(disp->renderer);
     SDL_RenderCopy(disp->renderer, disp->texture, NULL, NULL);
