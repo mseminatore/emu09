@@ -29,6 +29,10 @@ typedef struct {
 
     uint64_t   last_frame_cycles;  /* cycle count at last frame */
     bool       vdg_enabled;        /* whether to render VDG output */
+    bool       refresh_pending;    /* display refresh deferred until after FIRQ */
+    uint8_t    vdg_stable_mode;    /* latched VDG mode (filters transient PB writes) */
+    uint8_t    vdg_candidate;      /* candidate mode from last frame */
+    uint8_t    vdg_confirm_count;  /* how many frames candidate has been stable */
 
 #ifdef EMU09_SDL
     sdl_display_t *sdl_display;    /* SDL2 display window */
