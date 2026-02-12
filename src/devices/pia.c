@@ -17,7 +17,7 @@ static void pia_update_irq(pia_t *pia) {
 
 static uint8_t pia_device_read(void *ctx, uint16_t addr) {
     pia_t *pia = (pia_t *)ctx;
-    int reg = addr - pia->base_addr;
+    int reg = (addr - pia->base_addr) & 0x03;
 
     switch (reg) {
     case 0: /* Port A data or DDR */
@@ -60,7 +60,7 @@ static uint8_t pia_device_read(void *ctx, uint16_t addr) {
 
 static void pia_device_write(void *ctx, uint16_t addr, uint8_t val) {
     pia_t *pia = (pia_t *)ctx;
-    int reg = addr - pia->base_addr;
+    int reg = (addr - pia->base_addr) & 0x03;
 
     switch (reg) {
     case 0: /* Port A data or DDR */
@@ -105,7 +105,7 @@ void pia_init(pia_t *pia, bus_t *bus, uint16_t base_addr) {
     pia->port_ctx = NULL;
     pia->irq_callback = NULL;
     pia->irq_ctx = NULL;
-    bus_register_device(bus, base_addr, (uint16_t)(base_addr + 3),
+    bus_register_device(bus, base_addr, (uint16_t)(base_addr + 0x1F),
                         pia, pia_device_read, pia_device_write);
 }
 
