@@ -57,10 +57,10 @@ static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
 }
 
 static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
-    coco_t *coco = (coco_t *)ctx;
-    (void)ddr;
-    /* Only VDG-relevant bits: bit 3=CSS, bit 4=A/G, bits 5-7=GM0-GM2 */
-    vdg_set_mode(&coco->vdg, data & 0xF8);
+    (void)ctx; (void)data; (void)ddr;
+    /* VDG mode bits are read directly from PIA1 Port B at display refresh time.
+     * We don't update vdg.mode_bits here because BASIC transiently writes 0x00
+     * to Port B during the FIRQ handler, which would cause flickering if captured. */
 }
 
 /* ---- IRQ callbacks ---- */
@@ -145,16 +145,20 @@ void coco_tick(coco_t *coco) {
                 if (quit) { coco->sdl_quit = true; break; }
                 if (key) keyboard_key_event(&coco->keyboard, key, key_down);
             }
-            /* Refresh SDL display */
+            /* Refresh SDL display — read VDG mode directly from PIA1 Port B */
+            uint8_t vdg_mode = pia_get_port_b_output(&coco->pia1) & 0xF8;
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
-                                coco->vdg.mode_bits);
+                                vdg_mode);
         } else
 #endif
         {
             /* Fallback: terminal keyboard + ANSI VDG */
             keyboard_update(&coco->keyboard);
-            if (coco->vdg_enabled)
+            if (coco->vdg_enabled) {
+                uint8_t vdg_mode = pia_get_port_b_output(&coco->pia1) & 0xF8;
+                vdg_set_mode(&coco->vdg, vdg_mode);
                 vdg_refresh(&coco->vdg, coco->bus, &coco->sam);
+            }
         }
 
         /* Generate vsync — triggers PIA1 CB1 → FIRQ */
