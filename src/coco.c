@@ -3,6 +3,20 @@
 #include <string.h>
 #include "coco.h"
 
+/* ---- ROM mirror: $C000-$FEFF mirrors $8000-$BEFF ---- */
+
+static uint8_t rom_mirror_read(void *ctx, uint16_t addr) {
+    bus_t *bus = (bus_t *)ctx;
+    /* Mirror $C000-$FEFF → $8000-$BEFF */
+    uint16_t mirrored = (uint16_t)(addr - 0x4000);
+    return bus->ram[mirrored];
+}
+
+static void rom_mirror_write(void *ctx, uint16_t addr, uint8_t val) {
+    (void)ctx; (void)addr; (void)val;
+    /* ROM area — writes ignored */
+}
+
 /* ---- PIA0 port callbacks (keyboard) ---- */
 
 static uint8_t pia0_read_port_a(void *ctx) {
@@ -88,6 +102,15 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     /* Wire IRQ outputs */
     pia_set_irq_callback(&coco->pia0, coco, pia0_irq_handler);
     pia_set_irq_callback(&coco->pia1, coco, pia1_irq_handler);
+
+    /* ROM mirror: $C000-$FEFF mirrors $8000-$BEFF
+       (registered last so PIA/SAM devices match first) */
+    bus_register_device(bus, 0xC000, 0xFEFF,
+                        bus, rom_mirror_read, rom_mirror_write);
+
+    /* Vector area: $FFE0-$FFFF mirrors $BFE0-$BFFF */
+    bus_register_device(bus, 0xFFE0, 0xFFFF,
+                        bus, rom_mirror_read, rom_mirror_write);
 }
 
 void coco_reset(coco_t *coco) {

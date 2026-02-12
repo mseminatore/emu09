@@ -75,7 +75,6 @@ int main(int argc, char *argv[]) {
     if (coco_mode) {
         coco_init(&coco, &cpu, &bus);
         cpu_init(&cpu, &bus);
-        cpu_reset(&cpu);
 
         /* Load ROMs */
         if (basic_rom)
@@ -84,6 +83,9 @@ int main(int argc, char *argv[]) {
             coco_load_rom_file(&coco, extbasic_rom, 0x8000);
         if (rom_file)
             coco_load_rom_file(&coco, rom_file, rom_addr);
+
+        /* Reset CPU after ROMs are loaded so vectors are valid */
+        cpu_reset(&cpu);
 
         monitor_init(&mon, &cpu, &bus);
         mon.coco = &coco;
