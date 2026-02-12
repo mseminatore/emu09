@@ -299,7 +299,7 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
 
     uint16_t vram_base = sam_get_video_base(sam);
     bool css = (vdg_mode_bits & 0x08) != 0;  /* PB3: CSS color set */
-    bool ag = (vdg_mode_bits & 0x10) != 0;   /* PB4: A/G alpha/graphics */
+    bool ag = (vdg_mode_bits & 0x80) != 0;   /* PB7: A/G alpha/graphics */
 
     /* Read current video RAM */
     uint8_t screen[512];

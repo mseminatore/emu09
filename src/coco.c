@@ -57,10 +57,19 @@ static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
 }
 
 static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
-    (void)ctx; (void)data; (void)ddr;
-    /* VDG mode bits are read directly from PIA1 Port B at display refresh time.
-     * We don't update vdg.mode_bits here because BASIC transiently writes 0x00
-     * to Port B during the FIRQ handler, which would cause flickering if captured. */
+    coco_t *coco = (coco_t *)ctx;
+    (void)ddr;
+    /*
+     * Latch VDG mode only during the FIRQ window (between vsync FIRQ and
+     * display refresh). The FIRQ handler always writes the correct VDG mode
+     * to PIA1 PB. Between FIRQs, BASIC's main loop writes 0xFF to PB which
+     * would set all VDG bits high (RG6 mode) and cause flickering.
+     * On real hardware the 0xFF is invisible because the VDG samples
+     * continuously during the active display period.
+     */
+    if (coco->in_firq_window) {
+        coco->vdg_latched_mode = data & 0xF8;
+    }
 }
 
 /* ---- IRQ callbacks ---- */
@@ -83,9 +92,8 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->last_frame_cycles = 0;
     coco->vdg_enabled = true;
     coco->refresh_pending = false;
-    coco->vdg_stable_mode = 0;
-    coco->vdg_candidate = 0;
-    coco->vdg_confirm_count = 0;
+    coco->vdg_latched_mode = 0;
+    coco->in_firq_window = false;
 
     /* Initialize devices and register on bus */
     pia_init(&coco->pia0, bus, 0xFF00);
@@ -134,38 +142,6 @@ void coco_reset(coco_t *coco) {
     coco->last_frame_cycles = 0;
 }
 
-/*
- * Get stable VDG mode bits, filtering transient PIA1 Port B writes.
- *
- * BASIC's main loop writes 0xFF to PIA1 PB (setting all VDG mode bits high),
- * then the FIRQ handler restores the correct value (e.g. 0x07 for text mode).
- * On a real CoCo this is invisible because the VDG samples continuously and
- * the transient happens during vblank. In our emulator we must filter it out.
- *
- * Strategy: only accept a new mode if it matches for 2 consecutive samples.
- */
-static uint8_t coco_get_vdg_mode(coco_t *coco) {
-    uint8_t current = pia_get_port_b_output(&coco->pia1) & 0xF8;
-
-    if (current == coco->vdg_stable_mode) {
-        /* Current reading matches stable mode — reset candidate */
-        coco->vdg_candidate = current;
-        coco->vdg_confirm_count = 0;
-    } else if (current == coco->vdg_candidate) {
-        /* Same candidate as last time — increment confirmation */
-        coco->vdg_confirm_count++;
-        if (coco->vdg_confirm_count >= 2) {
-            coco->vdg_stable_mode = current;
-        }
-    } else {
-        /* New candidate — start over */
-        coco->vdg_candidate = current;
-        coco->vdg_confirm_count = 1;
-    }
-
-    return coco->vdg_stable_mode;
-}
-
 void coco_tick(coco_t *coco) {
     /*
      * Two-phase frame rendering:
@@ -176,6 +152,7 @@ void coco_tick(coco_t *coco) {
     /* Phase 2: deferred display refresh (FIRQ handler has completed) */
     if (coco->refresh_pending) {
         coco->refresh_pending = false;
+        coco->in_firq_window = false;
 
 #ifdef EMU09_SDL
         if (coco->sdl_display) {
@@ -185,16 +162,14 @@ void coco_tick(coco_t *coco) {
                 if (quit) { coco->sdl_quit = true; break; }
                 if (key) keyboard_key_event(&coco->keyboard, key, key_down);
             }
-            uint8_t vdg_mode = coco_get_vdg_mode(coco);
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
-                                vdg_mode);
+                                coco->vdg_latched_mode);
         } else
 #endif
         {
             keyboard_update(&coco->keyboard);
             if (coco->vdg_enabled) {
-                uint8_t vdg_mode = coco_get_vdg_mode(coco);
-                vdg_set_mode(&coco->vdg, vdg_mode);
+                vdg_set_mode(&coco->vdg, coco->vdg_latched_mode);
                 vdg_refresh(&coco->vdg, coco->bus, &coco->sam);
             }
         }
@@ -210,6 +185,9 @@ void coco_tick(coco_t *coco) {
         /* Generate vsync — triggers PIA1 CB1 → FIRQ */
         pia_set_cb1(&coco->pia1, true);
         pia_set_cb1(&coco->pia1, false);
+
+        /* Open FIRQ window — PB writes now latch VDG mode */
+        coco->in_firq_window = true;
 
         /* Defer display refresh to next tick (after FIRQ handler runs) */
         coco->refresh_pending = true;
