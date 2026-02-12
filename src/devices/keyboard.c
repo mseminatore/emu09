@@ -10,66 +10,72 @@
 #endif
 
 /*
- * CoCo keyboard matrix layout:
+ * CoCo keyboard matrix layout (from Color BASIC 1.1 ROM):
  *
- *        Col 0   Col 1   Col 2   Col 3   Col 4   Col 5   Col 6   Col 7
- * Row 0:  @       A       B       C       D       E       F       G
- * Row 1:  H       I       J       K       L       M       N       O
- * Row 2:  P       Q       R       S       T       U       V       W
- * Row 3:  X       Y       Z       UP      DOWN    LEFT    RIGHT   SPACE
- * Row 4:  0       1       2       3       4       5       6       7
- * Row 5:  8       9       :       ;       ,       -       .       /
- * Row 6:  ENTER   CLEAR   BREAK   -       -       -       -       SHIFT
- * Row 7:  (active low accent/shift modifier row — not directly mapped)
+ * BASIC scans by driving PB columns low (one at a time via ROL)
+ * and reading PA rows. keycode = PA_row * 8 + PB_column.
+ *
+ *          PB0     PB1     PB2     PB3     PB4     PB5     PB6     PB7
+ * PA0:      @       A       B       C       D       E       F       G
+ * PA1:      H       I       J       K       L       M       N       O
+ * PA2:      P       Q       R       S       T       U       V       W
+ * PA3:      X       Y       Z       UP      DOWN    LEFT    RIGHT   SPACE
+ * PA4:      0       1       2       3       4       5       6       7
+ * PA5:      8       9       :       ;       ,       -       .       /
+ * PA6:    ENTER    CLEAR   BREAK    -       -       -       -      SHIFT
+ * PA7:      -       -       -       -       -       -       -       -
+ *
+ * matrix[col] = PA row bits for PB column 'col' (active low).
+ * keyboard_read selects matrix entries by PB ORB and returns PA data.
  */
 
 typedef struct {
     int key;      /* ASCII or special key code */
-    int row;
-    int col;
+    int col;      /* PB column (matrix index, 0-7) */
+    int row;      /* PA row (bit position, 0-7) */
     bool shift;   /* requires SHIFT modifier */
 } key_mapping_t;
 
 static const key_mapping_t key_map[] = {
-    /* Letters (uppercase mapped to unshifted keys) */
-    {'a', 0, 1, false}, {'b', 0, 2, false}, {'c', 0, 3, false}, {'d', 0, 4, false},
-    {'e', 0, 5, false}, {'f', 0, 6, false}, {'g', 0, 7, false}, {'h', 1, 0, false},
-    {'i', 1, 1, false}, {'j', 1, 2, false}, {'k', 1, 3, false}, {'l', 1, 4, false},
-    {'m', 1, 5, false}, {'n', 1, 6, false}, {'o', 1, 7, false}, {'p', 2, 0, false},
-    {'q', 2, 1, false}, {'r', 2, 2, false}, {'s', 2, 3, false}, {'t', 2, 4, false},
-    {'u', 2, 5, false}, {'v', 2, 6, false}, {'w', 2, 7, false}, {'x', 3, 0, false},
-    {'y', 3, 1, false}, {'z', 3, 2, false},
+    /* Letters: col=PB column, row=PA row */
+    {'a', 1, 0, false}, {'b', 2, 0, false}, {'c', 3, 0, false}, {'d', 4, 0, false},
+    {'e', 5, 0, false}, {'f', 6, 0, false}, {'g', 7, 0, false}, {'h', 0, 1, false},
+    {'i', 1, 1, false}, {'j', 2, 1, false}, {'k', 3, 1, false}, {'l', 4, 1, false},
+    {'m', 5, 1, false}, {'n', 6, 1, false}, {'o', 7, 1, false}, {'p', 0, 2, false},
+    {'q', 1, 2, false}, {'r', 2, 2, false}, {'s', 3, 2, false}, {'t', 4, 2, false},
+    {'u', 5, 2, false}, {'v', 6, 2, false}, {'w', 7, 2, false}, {'x', 0, 3, false},
+    {'y', 1, 3, false}, {'z', 2, 3, false},
 
     /* Uppercase = shifted */
-    {'A', 0, 1, true}, {'B', 0, 2, true}, {'C', 0, 3, true}, {'D', 0, 4, true},
-    {'E', 0, 5, true}, {'F', 0, 6, true}, {'G', 0, 7, true}, {'H', 1, 0, true},
-    {'I', 1, 1, true}, {'J', 1, 2, true}, {'K', 1, 3, true}, {'L', 1, 4, true},
-    {'M', 1, 5, true}, {'N', 1, 6, true}, {'O', 1, 7, true}, {'P', 2, 0, true},
-    {'Q', 2, 1, true}, {'R', 2, 2, true}, {'S', 2, 3, true}, {'T', 2, 4, true},
-    {'U', 2, 5, true}, {'V', 2, 6, true}, {'W', 2, 7, true}, {'X', 3, 0, true},
-    {'Y', 3, 1, true}, {'Z', 3, 2, true},
+    {'A', 1, 0, true}, {'B', 2, 0, true}, {'C', 3, 0, true}, {'D', 4, 0, true},
+    {'E', 5, 0, true}, {'F', 6, 0, true}, {'G', 7, 0, true}, {'H', 0, 1, true},
+    {'I', 1, 1, true}, {'J', 2, 1, true}, {'K', 3, 1, true}, {'L', 4, 1, true},
+    {'M', 5, 1, true}, {'N', 6, 1, true}, {'O', 7, 1, true}, {'P', 0, 2, true},
+    {'Q', 1, 2, true}, {'R', 2, 2, true}, {'S', 3, 2, true}, {'T', 4, 2, true},
+    {'U', 5, 2, true}, {'V', 6, 2, true}, {'W', 7, 2, true}, {'X', 0, 3, true},
+    {'Y', 1, 3, true}, {'Z', 2, 3, true},
 
     /* Numbers */
-    {'0', 4, 0, false}, {'1', 4, 1, false}, {'2', 4, 2, false}, {'3', 4, 3, false},
-    {'4', 4, 4, false}, {'5', 4, 5, false}, {'6', 4, 6, false}, {'7', 4, 7, false},
-    {'8', 5, 0, false}, {'9', 5, 1, false},
+    {'0', 0, 4, false}, {'1', 1, 4, false}, {'2', 2, 4, false}, {'3', 3, 4, false},
+    {'4', 4, 4, false}, {'5', 5, 4, false}, {'6', 6, 4, false}, {'7', 7, 4, false},
+    {'8', 0, 5, false}, {'9', 1, 5, false},
 
     /* Punctuation */
-    {':', 5, 2, false}, {';', 5, 3, false}, {',', 5, 4, false},
-    {'-', 5, 5, false}, {'.', 5, 6, false}, {'/', 5, 7, false},
+    {':', 2, 5, false}, {';', 3, 5, false}, {',', 4, 5, false},
+    {'-', 5, 5, false}, {'.', 6, 5, false}, {'/', 7, 5, false},
     {'@', 0, 0, false},
 
     /* Special keys */
-    {' ',  3, 7, false},  /* SPACE */
-    {'\r', 6, 0, false},  /* ENTER */
-    {'\n', 6, 0, false},  /* ENTER (newline) */
+    {' ',  7, 3, false},  /* SPACE */
+    {'\r', 0, 6, false},  /* ENTER */
+    {'\n', 0, 6, false},  /* ENTER (newline) */
 
     /* Shifted punctuation that maps to CoCo keys */
-    {'!', 4, 1, true},  {'\"', 4, 2, true}, {'#', 4, 3, true},
-    {'$', 4, 4, true},  {'%', 4, 5, true},  {'&', 4, 6, true},
-    {'\'', 4, 7, true}, {'(', 5, 0, true},  {')', 5, 1, true},
-    {'*', 5, 2, true},  {'+', 5, 3, true},  {'<', 5, 4, true},
-    {'=', 5, 5, true},  {'>', 5, 6, true},  {'?', 5, 7, true},
+    {'!', 1, 4, true},  {'\"', 2, 4, true}, {'#', 3, 4, true},
+    {'$', 4, 4, true},  {'%', 5, 4, true},  {'&', 6, 4, true},
+    {'\'', 7, 4, true}, {'(', 0, 5, true},  {')', 1, 5, true},
+    {'*', 2, 5, true},  {'+', 3, 5, true},  {'<', 4, 5, true},
+    {'=', 5, 5, true},  {'>', 6, 5, true},  {'?', 7, 5, true},
 };
 
 #define KEY_MAP_SIZE (sizeof(key_map) / sizeof(key_map[0]))
@@ -154,57 +160,57 @@ void keyboard_update(keyboard_t *kb) {
 
     /* Arrow keys */
     switch (ch) {
-    case 0x80: kb->matrix[3] &= ~(1 << 3); return; /* UP */
-    case 0x81: kb->matrix[3] &= ~(1 << 4); return; /* DOWN */
-    case 0x82: kb->matrix[3] &= ~(1 << 5); return; /* LEFT */
-    case 0x83: kb->matrix[3] &= ~(1 << 6); return; /* RIGHT */
+    case 0x80: kb->matrix[3] &= ~(1 << 3); return; /* UP: PB3, PA3 */
+    case 0x81: kb->matrix[4] &= ~(1 << 3); return; /* DOWN: PB4, PA3 */
+    case 0x82: kb->matrix[5] &= ~(1 << 3); return; /* LEFT: PB5, PA3 */
+    case 0x83: kb->matrix[6] &= ~(1 << 3); return; /* RIGHT: PB6, PA3 */
     }
 
     /* BREAK key (Ctrl+B or ESC) */
     if (ch == 0x02) { /* Ctrl+B */
-        kb->matrix[6] &= ~(1 << 2); /* BREAK */
+        kb->matrix[2] &= ~(1 << 6); /* BREAK: PB2, PA6 */
         kb->break_key = true;
         return;
     }
 
     /* Backspace → LEFT arrow */
     if (ch == 8 || ch == 127) {
-        kb->matrix[3] &= ~(1 << 5);
+        kb->matrix[5] &= ~(1 << 3); /* LEFT: PB5, PA3 */
         return;
     }
 
     /* Look up in key map */
     for (size_t i = 0; i < KEY_MAP_SIZE; i++) {
         if (key_map[i].key == ch) {
-            kb->matrix[key_map[i].row] &= ~(1 << key_map[i].col);
+            kb->matrix[key_map[i].col] &= ~(1 << key_map[i].row);
             if (key_map[i].shift)
-                kb->matrix[6] &= ~(1 << 7); /* SHIFT */
+                kb->matrix[7] &= ~(1 << 6); /* SHIFT = PB7, PA6 */
             return;
         }
     }
 }
 
-uint8_t keyboard_read(keyboard_t *kb, uint8_t row_select) {
-    /* row_select: each bit selects a row (active low) */
+uint8_t keyboard_read(keyboard_t *kb, uint8_t col_select) {
+    /* col_select: PB ORB value, each bit selects a column (active low) */
     uint8_t result = 0xFF;
-    for (int row = 0; row < KB_ROWS; row++) {
-        if (!(row_select & (1 << row))) {
-            /* this row is selected (active low) */
-            result &= kb->matrix[row];
+    for (int col = 0; col < KB_ROWS; col++) {
+        if (!(col_select & (1 << col))) {
+            /* this column is selected (active low) */
+            result &= kb->matrix[col];
         }
     }
     return result;
 }
 
-static void kb_press(keyboard_t *kb, int row, int col) {
-    kb->matrix[row] &= ~(1 << col);
-    kb_hold[row][col] = KB_MIN_HOLD_FRAMES;
+static void kb_press(keyboard_t *kb, int col, int row) {
+    kb->matrix[col] &= ~(1 << row);
+    kb_hold[col][row] = KB_MIN_HOLD_FRAMES;
 }
 
-static void kb_release(keyboard_t *kb, int row, int col) {
+static void kb_release(keyboard_t *kb, int col, int row) {
     /* Only release if hold timer has expired */
-    if (kb_hold[row][col] == 0)
-        kb->matrix[row] |= (1 << col);
+    if (kb_hold[col][row] == 0)
+        kb->matrix[col] |= (1 << row);
 }
 
 void keyboard_key_event(keyboard_t *kb, int key_code, bool pressed) {
@@ -212,51 +218,51 @@ void keyboard_key_event(keyboard_t *kb, int key_code, bool pressed) {
     if (!pressed)
         return;
 
-    /* Arrow keys */
+    /* Arrow keys (col=PB, row=PA) */
     switch (key_code) {
     case 0x80: /* UP */
         kb_press(kb, 3, 3);
         return;
     case 0x81: /* DOWN */
-        kb_press(kb, 3, 4);
+        kb_press(kb, 4, 3);
         return;
     case 0x82: /* LEFT */
-        kb_press(kb, 3, 5);
+        kb_press(kb, 5, 3);
         return;
     case 0x83: /* RIGHT */
-        kb_press(kb, 3, 6);
+        kb_press(kb, 6, 3);
         return;
     case 0x84: /* BREAK (ESC) */
-        kb_press(kb, 6, 2);
+        kb_press(kb, 2, 6);
         kb->break_key = true;
         return;
     case 0x85: /* SHIFT */
-        kb_press(kb, 6, 7);
+        kb_press(kb, 7, 6);
         return;
     case 0x08: /* Backspace → LEFT */
-        kb_press(kb, 3, 5);
+        kb_press(kb, 5, 3);
         return;
     }
 
     /* Look up in key map */
     for (size_t i = 0; i < KEY_MAP_SIZE; i++) {
         if (key_map[i].key == key_code) {
-            kb_press(kb, key_map[i].row, key_map[i].col);
+            kb_press(kb, key_map[i].col, key_map[i].row);
             if (key_map[i].shift)
-                kb_press(kb, 6, 7);
+                kb_press(kb, 7, 6); /* SHIFT = PB7, PA6 */
             return;
         }
     }
 }
 
 void keyboard_frame_tick(keyboard_t *kb) {
-    for (int row = 0; row < KB_ROWS; row++) {
-        for (int col = 0; col < KB_COLS; col++) {
-            if (kb_hold[row][col] > 0) {
-                kb_hold[row][col]--;
-                if (kb_hold[row][col] == 0) {
+    for (int col = 0; col < KB_ROWS; col++) {
+        for (int row = 0; row < KB_COLS; row++) {
+            if (kb_hold[col][row] > 0) {
+                kb_hold[col][row]--;
+                if (kb_hold[col][row] == 0) {
                     /* Hold expired — release key */
-                    kb->matrix[row] |= (1 << col);
+                    kb->matrix[col] |= (1 << row);
                 }
             }
         }

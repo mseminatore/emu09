@@ -21,8 +21,12 @@ static void rom_mirror_write(void *ctx, uint16_t addr, uint8_t val) {
 
 static uint8_t pia0_read_port_a(void *ctx) {
     coco_t *coco = (coco_t *)ctx;
-    uint8_t row_select = pia_get_port_b_output(&coco->pia0);
-    return keyboard_read(&coco->keyboard, row_select);
+    /* Use ORB directly as column select — on real CoCo, PIA0 DDRB=0 but
+     * the keyboard scan writes patterns to ORB and reads them back via
+     * Port B (which returns ORB per MC6821 spec). PB selects columns,
+     * PA returns row data. */
+    uint8_t col_select = coco->pia0.orb;
+    return keyboard_read(&coco->keyboard, col_select);
 }
 
 static uint8_t pia0_read_port_b(void *ctx) {
