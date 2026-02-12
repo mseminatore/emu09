@@ -1,0 +1,76 @@
+#include "sam.h"
+
+/*
+ * SAM register bit assignments:
+ * Bit 0  = V0  ($FFC0/$FFC1)
+ * Bit 1  = V1  ($FFC2/$FFC3)
+ * Bit 2  = V2  ($FFC4/$FFC5)
+ * Bit 3  = F0  ($FFC6/$FFC7)
+ * Bit 4  = F1  ($FFC8/$FFC9)
+ * Bit 5  = F2  ($FFCA/$FFCB)
+ * Bit 6  = F3  ($FFCC/$FFCD)
+ * Bit 7  = F4  ($FFCE/$FFCF)
+ * Bit 8  = F5  ($FFD0/$FFD1)
+ * Bit 9  = F6  ($FFD2/$FFD3)
+ * Bit 10 = M0  ($FFD4/$FFD5)
+ * Bit 11 = M1  ($FFD6/$FFD7)
+ * Bit 12 = R0  ($FFD8/$FFD9)
+ * Bit 13 = R1  ($FFDA/$FFDB)
+ * Bit 14 = (reserved)
+ * Bit 15 = P1  ($FFDE/$FFDF)
+ */
+
+static uint8_t sam_device_read(void *ctx, uint16_t addr) {
+    (void)ctx; (void)addr;
+    return 0; /* SAM registers are write-only */
+}
+
+static void sam_device_write(void *ctx, uint16_t addr, uint8_t val) {
+    sam_t *sam = (sam_t *)ctx;
+    (void)val;
+
+    int offset = addr - sam->base_addr;
+    int bit = offset / 2;
+    if (bit >= SAM_NUM_BITS) return;
+
+    if (offset & 1) {
+        /* odd address = set bit */
+        sam->reg |= (uint16_t)(1 << bit);
+    } else {
+        /* even address = clear bit */
+        sam->reg &= (uint16_t)~(1 << bit);
+    }
+}
+
+void sam_init(sam_t *sam, bus_t *bus, uint16_t base_addr) {
+    sam->base_addr = base_addr;
+    sam->reg = 0;
+    bus_register_device(bus, base_addr, (uint16_t)(base_addr + (SAM_NUM_BITS * 2) - 1),
+                        sam, sam_device_read, sam_device_write);
+}
+
+void sam_reset(sam_t *sam) {
+    sam->reg = 0;
+}
+
+uint8_t sam_get_video_mode(sam_t *sam) {
+    return (uint8_t)(sam->reg & 0x07);       /* bits 0-2: V0-V2 */
+}
+
+uint16_t sam_get_video_base(sam_t *sam) {
+    /* bits 3-9: F0-F6, each bit represents 512-byte offset */
+    uint8_t f = (uint8_t)((sam->reg >> 3) & 0x7F);
+    return (uint16_t)(f * 512);
+}
+
+uint8_t sam_get_memory_size(sam_t *sam) {
+    return (uint8_t)((sam->reg >> 10) & 0x03); /* bits 10-11: M0-M1 */
+}
+
+uint8_t sam_get_cpu_rate(sam_t *sam) {
+    return (uint8_t)((sam->reg >> 12) & 0x03); /* bits 12-13: R0-R1 */
+}
+
+bool sam_get_all_ram(sam_t *sam) {
+    return (sam->reg >> 15) & 1;               /* bit 15: P1 */
+}

@@ -485,12 +485,81 @@ void cpu_reset(cpu_t *cpu) {
     cpu->cc = CC_I | CC_F;
     cpu->halted = false;
     cpu->wait_irq = false;
+    cpu->irq_line = false;
+    cpu->firq_line = false;
+    cpu->nmi_pending = false;
+    cpu->nmi_armed = false;
     cpu->pc = bus_read16(cpu->bus, 0xFFFE);
 }
 
+void cpu_set_irq(cpu_t *cpu, bool active) {
+    cpu->irq_line = active;
+    if (active && cpu->wait_irq)
+        cpu->wait_irq = false;
+}
+
+void cpu_set_firq(cpu_t *cpu, bool active) {
+    cpu->firq_line = active;
+    if (active && cpu->wait_irq)
+        cpu->wait_irq = false;
+}
+
+void cpu_trigger_nmi(cpu_t *cpu) {
+    if (cpu->nmi_armed) {
+        cpu->nmi_pending = true;
+        if (cpu->wait_irq)
+            cpu->wait_irq = false;
+    }
+}
+
+static int handle_interrupts(cpu_t *cpu) {
+    /* NMI — highest priority, edge-triggered */
+    if (cpu->nmi_pending) {
+        cpu->nmi_pending = false;
+        CC_SET(cpu, CC_E);
+        push_regs(cpu, &cpu->s, 0xFF, true);
+        CC_SET(cpu, CC_I);
+        CC_SET(cpu, CC_F);
+        cpu->pc = bus_read16(cpu->bus, 0xFFFC);
+        return 19;
+    }
+
+    /* FIRQ — level-triggered */
+    if (cpu->firq_line && !CC_TST(cpu, CC_F)) {
+        CC_CLR(cpu, CC_E);
+        push16(cpu, &cpu->s, cpu->pc);
+        push8(cpu, &cpu->s, cpu->cc);
+        CC_SET(cpu, CC_I);
+        CC_SET(cpu, CC_F);
+        cpu->pc = bus_read16(cpu->bus, 0xFFF6);
+        return 10;
+    }
+
+    /* IRQ — level-triggered */
+    if (cpu->irq_line && !CC_TST(cpu, CC_I)) {
+        CC_SET(cpu, CC_E);
+        push_regs(cpu, &cpu->s, 0xFF, true);
+        CC_SET(cpu, CC_I);
+        cpu->pc = bus_read16(cpu->bus, 0xFFF8);
+        return 19;
+    }
+
+    return 0;
+}
+
 int cpu_step(cpu_t *cpu) {
-    if (cpu->halted || cpu->wait_irq)
+    if (cpu->halted)
         return 1;
+
+    /* Check for pending interrupts */
+    if (cpu->wait_irq)
+        return 1;
+
+    int irq_cycles = handle_interrupts(cpu);
+    if (irq_cycles > 0) {
+        cpu->cycles += (uint64_t)irq_cycles;
+        return irq_cycles;
+    }
 
     uint8_t opcode = fetch8(cpu);
     int cycles = 0;
@@ -571,6 +640,7 @@ int cpu_step(cpu_t *cpu) {
         case 0xFE: mode = MODE_EXT;
         do_lds:
             cpu->s = op_ld16(cpu, read_operand16(cpu, mode, &extra));
+            cpu->nmi_armed = true;
             cycles = (mode == MODE_IMM ? 4 : (mode == MODE_DIR ? 6 : (mode == MODE_IDX ? 6 + extra : 7)));
             return cycles;
 

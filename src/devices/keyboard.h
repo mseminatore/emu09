@@ -1,0 +1,25 @@
+#ifndef KEYBOARD_H
+#define KEYBOARD_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+/*
+ * CoCo keyboard matrix: 8 rows × 7 columns
+ * PIA0 port B output selects row (active low)
+ * PIA0 port A input returns column data (active low)
+ */
+
+#define KB_ROWS 8
+#define KB_COLS 8
+
+typedef struct {
+    uint8_t matrix[KB_ROWS]; /* each byte = column bits for that row (active low) */
+    bool    break_key;       /* BREAK key state */
+} keyboard_t;
+
+void    keyboard_init(keyboard_t *kb);
+void    keyboard_update(keyboard_t *kb);  /* poll terminal for key input */
+uint8_t keyboard_read(keyboard_t *kb, uint8_t row_select); /* read columns for selected rows */
+
+#endif /* KEYBOARD_H */

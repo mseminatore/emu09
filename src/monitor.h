@@ -6,6 +6,8 @@
 
 #define MONITOR_MAX_BREAKPOINTS 16
 
+struct coco_t; /* forward declaration */
+
 typedef struct {
     cpu_t *cpu;
     bus_t *bus;
@@ -13,6 +15,7 @@ typedef struct {
     bool     bp_active[MONITOR_MAX_BREAKPOINTS];
     int      bp_count;
     bool     running;
+    void *coco;  /* pointer to coco_t, NULL in standalone mode */
 } monitor_t;
 
 void monitor_init(monitor_t *mon, cpu_t *cpu, bus_t *bus);
