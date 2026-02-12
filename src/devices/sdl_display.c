@@ -347,6 +347,7 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
      * Skipping present causes the two buffers to show different content and
      * alternate on screen, producing visible flickering.
      */
+    SDL_SetRenderDrawColor(disp->renderer, 0, 0, 0, 255);
     SDL_RenderClear(disp->renderer);
     SDL_RenderCopy(disp->renderer, disp->texture, NULL, NULL);
     SDL_RenderPresent(disp->renderer);

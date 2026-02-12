@@ -67,9 +67,6 @@ static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
      * which is RG6 graphics mode — not the intended text mode.
      *
      * Filter: reject writes where all 5 VDG output bits are high (0xF8).
-     * The only real mode matching 0xF8 is PMODE 3 SCREEN 1 (RG6+CSS),
-     * but when that mode IS intended, the FIRQ handler also writes it,
-     * so the mode is already latched correctly before the idle loop runs.
      */
     uint8_t mode = data & 0xF8;
     if (mode != 0xF8) {
