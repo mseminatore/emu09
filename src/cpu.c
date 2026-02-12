@@ -434,16 +434,6 @@ static bool branch_cond(cpu_t *cpu, uint8_t cond) {
 */
 typedef enum { MODE_IMM, MODE_DIR, MODE_IDX, MODE_EXT } addr_mode_t;
 
-static addr_mode_t decode_mode(uint8_t opcode) {
-    switch (opcode & 0x30) {
-    case 0x00: return MODE_IMM;
-    case 0x10: return MODE_DIR;
-    case 0x20: return MODE_IDX;
-    case 0x30: return MODE_EXT;
-    }
-    return MODE_EXT;
-}
-
 static uint16_t effective_addr(cpu_t *cpu, addr_mode_t mode, int *extra) {
     *extra = 0;
     switch (mode) {
@@ -452,15 +442,6 @@ static uint16_t effective_addr(cpu_t *cpu, addr_mode_t mode, int *extra) {
     case MODE_EXT: return ea_extended(cpu);
     default:       return 0; /* immediate — handled separately */
     }
-}
-
-static uint8_t read_operand8(cpu_t *cpu, addr_mode_t mode, int *extra) {
-    if (mode == MODE_IMM) {
-        *extra = 0;
-        return fetch8(cpu);
-    }
-    uint16_t ea = effective_addr(cpu, mode, extra);
-    return bus_read8(cpu->bus, ea);
 }
 
 static uint16_t read_operand16(cpu_t *cpu, addr_mode_t mode, int *extra) {

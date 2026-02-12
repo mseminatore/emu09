@@ -1,4 +1,5 @@
 #include "pia.h"
+#include <stddef.h>
 
 static void pia_update_irq(pia_t *pia) {
     bool irq_a = (pia->cra & 0x80) && (pia->cra & 0x01); /* CA1 flag & enable */
