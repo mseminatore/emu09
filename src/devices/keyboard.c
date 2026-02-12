@@ -99,6 +99,7 @@ static int read_char(void) {
 
 void keyboard_init(keyboard_t *kb) {
     memset(kb->matrix, 0xFF, sizeof(kb->matrix)); /* all keys up (active low) */
+    memset(kb->hold, 0, sizeof(kb->hold));
     kb->break_key = false;
 }
 
@@ -192,31 +193,41 @@ uint8_t keyboard_read(keyboard_t *kb, uint8_t row_select) {
     return result;
 }
 
+static void kb_press(keyboard_t *kb, int row, int col) {
+    kb->matrix[row] &= ~(1 << col);
+    kb->hold[row][col] = KB_MIN_HOLD_FRAMES;
+}
+
+static void kb_release(keyboard_t *kb, int row, int col) {
+    /* Only release if hold timer has expired */
+    if (kb->hold[row][col] == 0)
+        kb->matrix[row] |= (1 << col);
+}
+
 void keyboard_key_event(keyboard_t *kb, int key_code, bool pressed) {
     /* Arrow keys */
     switch (key_code) {
     case 0x80: /* UP */
-        if (pressed) kb->matrix[3] &= ~(1 << 3); else kb->matrix[3] |= (1 << 3);
+        if (pressed) kb_press(kb, 3, 3); else kb_release(kb, 3, 3);
         return;
     case 0x81: /* DOWN */
-        if (pressed) kb->matrix[3] &= ~(1 << 4); else kb->matrix[3] |= (1 << 4);
+        if (pressed) kb_press(kb, 3, 4); else kb_release(kb, 3, 4);
         return;
     case 0x82: /* LEFT */
-        if (pressed) kb->matrix[3] &= ~(1 << 5); else kb->matrix[3] |= (1 << 5);
+        if (pressed) kb_press(kb, 3, 5); else kb_release(kb, 3, 5);
         return;
     case 0x83: /* RIGHT */
-        if (pressed) kb->matrix[3] &= ~(1 << 6); else kb->matrix[3] |= (1 << 6);
+        if (pressed) kb_press(kb, 3, 6); else kb_release(kb, 3, 6);
         return;
     case 0x84: /* BREAK (ESC) */
-        if (pressed) { kb->matrix[6] &= ~(1 << 2); kb->break_key = true; }
-        else { kb->matrix[6] |= (1 << 2); kb->break_key = false; }
+        if (pressed) { kb_press(kb, 6, 2); kb->break_key = true; }
+        else { kb_release(kb, 6, 2); kb->break_key = false; }
         return;
     case 0x85: /* SHIFT */
-        if (pressed) kb->matrix[6] &= ~(1 << 7);
-        else kb->matrix[6] |= (1 << 7);
+        if (pressed) kb_press(kb, 6, 7); else kb_release(kb, 6, 7);
         return;
     case 0x08: /* Backspace → LEFT */
-        if (pressed) kb->matrix[3] &= ~(1 << 5); else kb->matrix[3] |= (1 << 5);
+        if (pressed) kb_press(kb, 3, 5); else kb_release(kb, 3, 5);
         return;
     }
 
@@ -224,15 +235,29 @@ void keyboard_key_event(keyboard_t *kb, int key_code, bool pressed) {
     for (size_t i = 0; i < KEY_MAP_SIZE; i++) {
         if (key_map[i].key == key_code) {
             if (pressed) {
-                kb->matrix[key_map[i].row] &= ~(1 << key_map[i].col);
+                kb_press(kb, key_map[i].row, key_map[i].col);
                 if (key_map[i].shift)
-                    kb->matrix[6] &= ~(1 << 7);
+                    kb_press(kb, 6, 7);
             } else {
-                kb->matrix[key_map[i].row] |= (1 << key_map[i].col);
+                kb_release(kb, key_map[i].row, key_map[i].col);
                 if (key_map[i].shift)
-                    kb->matrix[6] |= (1 << 7);
+                    kb_release(kb, 6, 7);
             }
             return;
+        }
+    }
+}
+
+void keyboard_frame_tick(keyboard_t *kb) {
+    for (int row = 0; row < KB_ROWS; row++) {
+        for (int col = 0; col < KB_COLS; col++) {
+            if (kb->hold[row][col] > 0) {
+                kb->hold[row][col]--;
+                if (kb->hold[row][col] == 0) {
+                    /* Hold expired — release key */
+                    kb->matrix[row] |= (1 << col);
+                }
+            }
         }
     }
 }

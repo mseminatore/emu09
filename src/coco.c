@@ -159,6 +159,9 @@ void coco_tick(coco_t *coco) {
         /* Generate vsync — triggers PIA1 CB1 → FIRQ */
         pia_set_cb1(&coco->pia1, true);
         pia_set_cb1(&coco->pia1, false);
+
+        /* Tick hold counters for SDL keyboard */
+        keyboard_frame_tick(&coco->keyboard);
     }
 }
 
