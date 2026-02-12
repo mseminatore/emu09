@@ -15,8 +15,8 @@
  *   +3: Control register B (CRB)
  *
  * Control register bits:
- *   Bit 0:   CA1/CB1 control (edge select: 0=falling, 1=rising)
- *   Bit 1:   CA1/CB1 IRQ enable
+ *   Bit 0:   CA1/CB1 IRQ enable (1=enabled)
+ *   Bit 1:   CA1/CB1 edge select (0=falling, 1=rising)
  *   Bit 2:   DDR/Data select (0=DDR, 1=Data)
  *   Bits 3-5: CA2/CB2 control
  *   Bit 6:   CA2/CB2 IRQ flag (read-only)

@@ -22,4 +22,7 @@ void    keyboard_init(keyboard_t *kb);
 void    keyboard_update(keyboard_t *kb);  /* poll terminal for key input */
 uint8_t keyboard_read(keyboard_t *kb, uint8_t row_select); /* read columns for selected rows */
 
+/* SDL key event: press or release a key by ASCII/special code */
+void    keyboard_key_event(keyboard_t *kb, int key_code, bool pressed);
+
 #endif /* KEYBOARD_H */

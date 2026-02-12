@@ -191,3 +191,48 @@ uint8_t keyboard_read(keyboard_t *kb, uint8_t row_select) {
     }
     return result;
 }
+
+void keyboard_key_event(keyboard_t *kb, int key_code, bool pressed) {
+    /* Arrow keys */
+    switch (key_code) {
+    case 0x80: /* UP */
+        if (pressed) kb->matrix[3] &= ~(1 << 3); else kb->matrix[3] |= (1 << 3);
+        return;
+    case 0x81: /* DOWN */
+        if (pressed) kb->matrix[3] &= ~(1 << 4); else kb->matrix[3] |= (1 << 4);
+        return;
+    case 0x82: /* LEFT */
+        if (pressed) kb->matrix[3] &= ~(1 << 5); else kb->matrix[3] |= (1 << 5);
+        return;
+    case 0x83: /* RIGHT */
+        if (pressed) kb->matrix[3] &= ~(1 << 6); else kb->matrix[3] |= (1 << 6);
+        return;
+    case 0x84: /* BREAK (ESC) */
+        if (pressed) { kb->matrix[6] &= ~(1 << 2); kb->break_key = true; }
+        else { kb->matrix[6] |= (1 << 2); kb->break_key = false; }
+        return;
+    case 0x85: /* SHIFT */
+        if (pressed) kb->matrix[6] &= ~(1 << 7);
+        else kb->matrix[6] |= (1 << 7);
+        return;
+    case 0x08: /* Backspace → LEFT */
+        if (pressed) kb->matrix[3] &= ~(1 << 5); else kb->matrix[3] |= (1 << 5);
+        return;
+    }
+
+    /* Look up in key map */
+    for (size_t i = 0; i < KEY_MAP_SIZE; i++) {
+        if (key_map[i].key == key_code) {
+            if (pressed) {
+                kb->matrix[key_map[i].row] &= ~(1 << key_map[i].col);
+                if (key_map[i].shift)
+                    kb->matrix[6] &= ~(1 << 7);
+            } else {
+                kb->matrix[key_map[i].row] |= (1 << key_map[i].col);
+                if (key_map[i].shift)
+                    kb->matrix[6] |= (1 << 7);
+            }
+            return;
+        }
+    }
+}

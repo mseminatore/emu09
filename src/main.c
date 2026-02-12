@@ -7,6 +7,9 @@
 #include "loader.h"
 #include "devices/uart.h"
 #include "coco.h"
+#ifdef EMU09_SDL
+#include "devices/sdl_display.h"
+#endif
 
 static void usage(const char *prog) {
     fprintf(stderr, "Usage: %s [options] [file]\n", prog);
@@ -25,7 +28,7 @@ int main(int argc, char *argv[]) {
     bus_t bus;
     cpu_t cpu;
     uart_t uart;
-    coco_t coco;
+    coco_t coco = {0};
     monitor_t mon;
 
     bool coco_mode = false;
@@ -115,6 +118,11 @@ int main(int argc, char *argv[]) {
 
     monitor_install_signal_handler(&mon);
     monitor_run(&mon);
+
+#ifdef EMU09_SDL
+    if (coco_mode && coco.sdl_display)
+        sdl_display_shutdown(coco.sdl_display);
+#endif
 
     return 0;
 }

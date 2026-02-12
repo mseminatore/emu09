@@ -4,6 +4,9 @@ project(emu09 C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# Find SDL2 (optional — via vcpkg or system)
+find_package(SDL2 CONFIG QUIET)
+
 # Core emulator library (shared between main exe and tests)
 set(EMU09_CORE_SOURCES
     src/cpu.c
@@ -19,12 +22,27 @@ set(EMU09_CORE_SOURCES
     src/devices/keyboard.c
 )
 
+if(SDL2_FOUND)
+    list(APPEND EMU09_CORE_SOURCES src/devices/sdl_display.c)
+endif()
+
 add_executable(emu09
     src/main.c
     ${EMU09_CORE_SOURCES}
 )
 
 target_include_directories(emu09 PRIVATE src)
+
+if(SDL2_FOUND)
+    target_compile_definitions(emu09 PRIVATE EMU09_SDL)
+    target_link_libraries(emu09 PRIVATE
+        $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>
+        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>
+    )
+    message(STATUS "SDL2 found — building with SDL2 display")
+else()
+    message(STATUS "SDL2 not found — building with ANSI terminal display only")
+endif()
 
 if(MSVC)
     target_compile_definitions(emu09 PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -48,6 +66,14 @@ add_executable(emu09_tests
 )
 
 target_include_directories(emu09_tests PRIVATE src test/testy)
+
+if(SDL2_FOUND)
+    target_compile_definitions(emu09_tests PRIVATE EMU09_SDL)
+    target_link_libraries(emu09_tests PRIVATE
+        $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>
+        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>
+    )
+endif()
 
 if(MSVC)
     target_compile_definitions(emu09_tests PRIVATE _CRT_SECURE_NO_WARNINGS)

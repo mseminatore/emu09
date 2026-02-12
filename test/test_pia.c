@@ -82,7 +82,7 @@ void test_pia_main(void) {
     irq_fired = false;
 
     COMMENT("CA1 edge triggers IRQ flag...");
-    /* Enable CA1 IRQ: CRA bit 0=1 (rising edge), bit 1=1 (IRQ enable) */
+    /* Enable CA1 IRQ: CRA bit 0=1 (IRQ enable), bit 1=1 (rising edge) */
     bus_write8(&bus, 0xFF01, 0x07); /* bits 0,1,2 set */
     pia_set_ca1(&pia, true); /* rising edge */
     TESTEX("CA1 IRQ flag set", (pia.cra & 0x80) != 0);

@@ -8,6 +8,10 @@
 #include "devices/vdg.h"
 #include "devices/keyboard.h"
 
+#ifdef EMU09_SDL
+#include "devices/sdl_display.h"
+#endif
+
 /* CoCo timing: 6809E at 0.895 MHz, 60 Hz frame rate */
 #define COCO_CPU_FREQ     895000
 #define COCO_FRAME_RATE   60
@@ -17,7 +21,7 @@ typedef struct {
     pia_t      pia0;       /* $FF00-$FF03: keyboard, joystick */
     pia_t      pia1;       /* $FF20-$FF23: sound, VDG mode */
     sam_t      sam;        /* $FFC0-$FFDF: address mux */
-    vdg_t      vdg;        /* video display generator */
+    vdg_t      vdg;        /* video display generator (ANSI fallback) */
     keyboard_t keyboard;   /* keyboard matrix */
 
     cpu_t     *cpu;
@@ -25,6 +29,11 @@ typedef struct {
 
     uint64_t   last_frame_cycles;  /* cycle count at last frame */
     bool       vdg_enabled;        /* whether to render VDG output */
+
+#ifdef EMU09_SDL
+    sdl_display_t *sdl_display;    /* SDL2 display window */
+    bool       sdl_quit;           /* SDL window close requested */
+#endif
 } coco_t;
 
 void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus);

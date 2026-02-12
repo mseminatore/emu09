@@ -133,8 +133,8 @@ void pia_set_irq_callback(pia_t *pia, void *ctx, pia_irq_fn callback) {
 }
 
 void pia_set_ca1(pia_t *pia, bool state) {
-    /* CA1 edge detection: bit 0 of CRA selects edge polarity */
-    bool rising_edge = (pia->cra & 0x01) != 0;
+    /* CA1 edge detection: bit 1 of CRA selects edge polarity */
+    bool rising_edge = (pia->cra & 0x02) != 0;
     if ((rising_edge && state) || (!rising_edge && !state)) {
         pia->cra |= 0x80; /* set IRQA1 flag */
         pia_update_irq(pia);
@@ -142,7 +142,8 @@ void pia_set_ca1(pia_t *pia, bool state) {
 }
 
 void pia_set_cb1(pia_t *pia, bool state) {
-    bool rising_edge = (pia->crb & 0x01) != 0;
+    /* CB1 edge detection: bit 1 of CRB selects edge polarity */
+    bool rising_edge = (pia->crb & 0x02) != 0;
     if ((rising_edge && state) || (!rising_edge && !state)) {
         pia->crb |= 0x80; /* set IRQB1 flag */
         pia_update_irq(pia);

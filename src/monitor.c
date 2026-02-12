@@ -192,8 +192,15 @@ static void cmd_go(monitor_t *mon, const char *args) {
         cpu_step(mon->cpu);
         step_count++;
         /* Only check coco_tick every 256 steps to reduce overhead */
-        if (mon->coco && (step_count & 0xFF) == 0)
+        if (mon->coco && (step_count & 0xFF) == 0) {
             coco_tick((coco_t *)mon->coco);
+#ifdef EMU09_SDL
+            if (((coco_t *)mon->coco)->sdl_quit) {
+                printf("SDL window closed\n");
+                break;
+            }
+#endif
+        }
         if (mon->cpu->halted) {
             printf("CPU halted at $%04X\n", mon->cpu->pc);
             break;

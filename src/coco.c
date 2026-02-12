@@ -111,6 +111,13 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     /* Vector area: $FFE0-$FFFF mirrors $BFE0-$BFFF */
     bus_register_device(bus, 0xFFE0, 0xFFFF,
                         bus, rom_mirror_read, rom_mirror_write);
+
+#ifdef EMU09_SDL
+    coco->sdl_display = sdl_display_init();
+    coco->sdl_quit = false;
+    if (coco->sdl_display)
+        coco->vdg_enabled = false; /* SDL replaces ANSI VDG */
+#endif
 }
 
 void coco_reset(coco_t *coco) {
@@ -128,16 +135,30 @@ void coco_tick(coco_t *coco) {
     if (elapsed >= COCO_CYCLES_PER_FRAME) {
         coco->last_frame_cycles = coco->cpu->cycles;
 
-        /* Poll keyboard */
-        keyboard_update(&coco->keyboard);
+#ifdef EMU09_SDL
+        /* Poll SDL events for keyboard */
+        if (coco->sdl_display) {
+            bool key_down, quit;
+            int key;
+            while ((key = sdl_display_poll(coco->sdl_display, &key_down, &quit)) != 0 || quit) {
+                if (quit) { coco->sdl_quit = true; break; }
+                if (key) keyboard_key_event(&coco->keyboard, key, key_down);
+            }
+            /* Refresh SDL display */
+            sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
+                                coco->vdg.mode_bits);
+        } else
+#endif
+        {
+            /* Fallback: terminal keyboard + ANSI VDG */
+            keyboard_update(&coco->keyboard);
+            if (coco->vdg_enabled)
+                vdg_refresh(&coco->vdg, coco->bus, &coco->sam);
+        }
 
         /* Generate vsync — triggers PIA1 CB1 → FIRQ */
         pia_set_cb1(&coco->pia1, true);
         pia_set_cb1(&coco->pia1, false);
-
-        /* Refresh VDG display */
-        if (coco->vdg_enabled)
-            vdg_refresh(&coco->vdg, coco->bus, &coco->sam);
     }
 }
 

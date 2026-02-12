@@ -8,7 +8,9 @@ A Motorola 6809 CPU emulator written in C with an interactive debug monitor, TRS
 - **Interactive debug monitor** — single-step, breakpoints, register/memory inspection, disassembly
 - **File loaders** — Intel HEX (`.hex`, `.ihx`) and CoCo DECB binary (`.bin`) with auto-detection
 - **CoCo 1/2 hardware emulation** — PIA (MC6821 ×2), SAM (MC6883), VDG (MC6847), keyboard matrix
-- **VDG text display** — renders CoCo text screen to terminal using ANSI escape codes
+- **SDL2 display window** — flicker-free CoCo text/semigraphics rendering in a separate window (optional, auto-detected at build time)
+- **SDL2 keyboard input** — keys stay held until released, matching real CoCo keyboard behavior
+- **VDG text display fallback** — renders CoCo text screen to terminal using ANSI escape codes when SDL2 is unavailable
 - **ROM support** — load Color BASIC, Extended Color BASIC, and cartridge ROMs
 - **Memory-mapped UART** — simple serial I/O at `$FF00` for standalone mode
 - **CPU interrupt support** — IRQ, FIRQ, NMI with proper CWAI/SYNC handling
@@ -18,10 +20,30 @@ A Motorola 6809 CPU emulator written in C with an interactive debug monitor, TRS
 
 Requires CMake 3.16+ and a C11 compiler.
 
+### Basic Build (no SDL2)
+
 ```bash
 cmake -B build -S .
 cmake --build build --config Release
 ```
+
+### Build with SDL2 Display (recommended for CoCo mode)
+
+Install SDL2 via [vcpkg](https://vcpkg.io):
+
+```bash
+vcpkg install sdl2:x64-windows     # Windows
+vcpkg install sdl2                   # Linux/macOS
+```
+
+Then configure with the vcpkg toolchain:
+
+```bash
+cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=<path-to-vcpkg>/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release
+```
+
+CMake will auto-detect SDL2. If found, the CoCo display renders in a dedicated SDL2 window. If not found, the build falls back to ANSI terminal rendering.
 
 The executable is produced at `build/Release/emu09.exe` (Windows) or `build/emu09` (Linux/macOS).
 
@@ -79,8 +101,10 @@ emu09 -coco -basic roms/bas11.rom -extbasic roms/extbas10.rom
 ```
 
 Then type `g` at the monitor prompt to start execution. BASIC will initialize
-and display the `OK` prompt on the emulated VDG text screen. Press **Ctrl+C**
-to break back into the debug monitor at any time.
+and display the `OK` prompt. When built with SDL2, the CoCo screen appears in a
+separate window while the debug monitor stays on the terminal. Type BASIC
+commands in the SDL window. Press **Ctrl+C** in the terminal to break back into
+the debug monitor. Close the SDL window to stop execution.
 
 ## Monitor Commands
 
@@ -176,8 +200,8 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 
 - **MC6821 PIA ×2** — Peripheral Interface Adapters with data direction registers, control registers, and IRQ generation. PIA0 handles keyboard scanning; PIA1 handles VDG mode and sound control.
 - **MC6883 SAM** — Synchronous Address Multiplexer with set/clear bit-pair registers for video mode, display offset, memory size, CPU rate, and all-RAM mode. Write-through to underlying RAM.
-- **MC6847 VDG** — Video Display Generator rendering 32×16 text to the terminal using ANSI escape codes. Supports the CoCo internal character set (uppercase, numbers, symbols, semigraphics).
-- **Keyboard Matrix** — 8×7 CoCo keyboard matrix mapped from terminal input. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Ctrl+B), and SHIFT are supported.
+- **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text and SG4 semigraphics in a dedicated 768×576 pixel window (256×192 native, 3× scaled). Falls back to ANSI terminal rendering when SDL2 is unavailable.
+- **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), and SHIFT are supported.
 - **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM).
 - **CPU Interrupts** — PIA0 generates IRQ; PIA1 generates FIRQ (vsync). CWAI and SYNC are fully supported with proper register save behavior.
 
@@ -213,7 +237,8 @@ src/
     ├── uart.h / .c   Memory-mapped UART device
     ├── pia.h / .c    MC6821 PIA (generic, instantiated twice)
     ├── sam.h / .c    MC6883 SAM address multiplexer
-    ├── vdg.h / .c    MC6847 VDG with ANSI terminal rendering
+    ├── vdg.h / .c    MC6847 VDG with ANSI terminal rendering (fallback)
+    ├── sdl_display.h/.c  SDL2 display backend (optional, auto-detected)
     └── keyboard.h/.c CoCo keyboard matrix
 
 test/
