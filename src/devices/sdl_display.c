@@ -170,11 +170,11 @@ static const uint32_t sg4_colors_css1[8] = {
     0xFFAA0000, /* 7: red */
 };
 
-/* CoCo green phosphor colors */
-#define COLOR_FG  0xFF00FF00  /* bright green */
-#define COLOR_BG  0xFF003300  /* dark green background */
-#define COLOR_FG_INV 0xFF003300
-#define COLOR_BG_INV 0xFF00FF00
+/* CoCo text mode colors — CSS selects color set */
+#define COLOR_FG_CSS0  0xFF00FF00  /* CSS=0: bright green */
+#define COLOR_BG_CSS0  0xFF003300  /* CSS=0: dark green background */
+#define COLOR_FG_CSS1  0xFFFF8800  /* CSS=1: orange */
+#define COLOR_BG_CSS1  0xFF331100  /* CSS=1: dark orange background */
 
 struct sdl_display {
     SDL_Window   *window;
@@ -287,7 +287,7 @@ static void draw_sg4(uint32_t *pixels, int cx, int cy, uint8_t byte, bool css) {
             int x = px + col;
             int y = py + row;
             if (x < COCO_SCREEN_W && y < COCO_SCREEN_H) {
-                pixels[y * COCO_SCREEN_W + x] = lit ? color : COLOR_BG;
+                pixels[y * COCO_SCREEN_W + x] = lit ? color : 0xFF000000;
             }
         }
     }
@@ -298,8 +298,8 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
     if (!disp) return;
 
     uint16_t vram_base = sam_get_video_base(sam);
-    bool css = (vdg_mode_bits & 0x10) != 0;
-    bool ag = (vdg_mode_bits & 0x08) != 0;
+    bool css = (vdg_mode_bits & 0x08) != 0;  /* PB3: CSS color set */
+    bool ag = (vdg_mode_bits & 0x10) != 0;   /* PB4: A/G alpha/graphics */
 
     /* Read current video RAM */
     uint8_t screen[512];
@@ -320,6 +320,8 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
         memset(disp->pixels, 0, sizeof(disp->pixels));
     } else {
         /* Text / SG4 mode — 32 columns × 16 rows */
+        uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;
+        uint32_t bg = css ? COLOR_BG_CSS1 : COLOR_BG_CSS0;
         for (int row = 0; row < 16; row++) {
             for (int col = 0; col < 32; col++) {
                 uint8_t byte = screen[row * 32 + col];
@@ -327,9 +329,9 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
                     draw_sg4(disp->pixels, col, row, byte, css);
                 } else if (byte & 0x40) {
                     /* Inverse video */
-                    draw_char(disp->pixels, col, row, byte, COLOR_FG_INV, COLOR_BG_INV);
+                    draw_char(disp->pixels, col, row, byte, bg, fg);
                 } else {
-                    draw_char(disp->pixels, col, row, byte, COLOR_FG, COLOR_BG);
+                    draw_char(disp->pixels, col, row, byte, fg, bg);
                 }
             }
         }

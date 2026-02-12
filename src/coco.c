@@ -59,7 +59,8 @@ static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
 static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
     coco_t *coco = (coco_t *)ctx;
     (void)ddr;
-    vdg_set_mode(&coco->vdg, data);
+    /* Only VDG-relevant bits: bit 3=CSS, bit 4=A/G, bits 5-7=GM0-GM2 */
+    vdg_set_mode(&coco->vdg, data & 0xF8);
 }
 
 /* ---- IRQ callbacks ---- */
