@@ -32,6 +32,7 @@ typedef struct bus_t {
     int device_count;
     bus_rom_region_t rom_regions[BUS_MAX_ROM_REGIONS];
     int rom_count;
+    uint16_t ram_size;  /* physical RAM size for address folding (0=no folding) */
 } bus_t;
 
 void     bus_init(bus_t *bus);

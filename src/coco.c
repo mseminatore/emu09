@@ -27,7 +27,11 @@ static uint8_t pia0_read_port_a(void *ctx) {
 
 static uint8_t pia0_read_port_b(void *ctx) {
     (void)ctx;
-    return 0xFF; /* no peripheral input on port B */
+    /* PB7-3: active joystick comparator, keyboard column
+     * PB2: RAM size (1=16K, 0=32K/64K)
+     * PB1: single-bit sound input
+     * PB0: RS-232 / printer busy */
+    return 0xFF & ~0x04;  /* PB2=0: 32K RAM */
 }
 
 static void pia0_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
@@ -95,6 +99,9 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->vdg_enabled = true;
     coco->refresh_pending = false;
     coco->vdg_latched_mode = 0;
+
+    /* CoCo 1/2: 32K RAM with address folding below $8000 */
+    bus->ram_size = 0x8000;  /* 32K */
 
     /* Initialize devices and register on bus */
     pia_init(&coco->pia0, bus, 0xFF00);

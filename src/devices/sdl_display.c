@@ -325,6 +325,7 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
 
     SDL_UpdateTexture(disp->texture, NULL, disp->pixels,
                       COCO_SCREEN_W * sizeof(uint32_t));
+
     SDL_SetRenderDrawColor(disp->renderer, 0, 0, 0, 255);
     SDL_RenderClear(disp->renderer);
     SDL_RenderCopy(disp->renderer, disp->texture, NULL, NULL);

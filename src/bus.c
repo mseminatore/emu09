@@ -5,6 +5,14 @@ void bus_init(bus_t *bus) {
     memset(bus->ram, 0, BUS_MEM_SIZE);
     bus->device_count = 0;
     bus->rom_count = 0;
+    bus->ram_size = 0; /* no folding by default */
+}
+
+/* Fold RAM address to simulate physical RAM aliasing */
+static uint16_t bus_fold_addr(bus_t *bus, uint16_t addr) {
+    if (bus->ram_size && addr < 0x8000)
+        return addr % bus->ram_size;
+    return addr;
 }
 
 bool bus_register_device(bus_t *bus, uint16_t start, uint16_t end,
@@ -25,7 +33,7 @@ uint8_t bus_read8(bus_t *bus, uint16_t addr) {
         if (addr >= bus->devices[i].start && addr <= bus->devices[i].end)
             return bus->devices[i].read(bus->devices[i].ctx, addr);
     }
-    return bus->ram[addr];
+    return bus->ram[bus_fold_addr(bus, addr)];
 }
 
 void bus_write8(bus_t *bus, uint16_t addr, uint8_t val) {
@@ -40,7 +48,7 @@ void bus_write8(bus_t *bus, uint16_t addr, uint8_t val) {
         if (addr >= bus->rom_regions[i].start && addr <= bus->rom_regions[i].end)
             return;
     }
-    bus->ram[addr] = val;
+    bus->ram[bus_fold_addr(bus, addr)] = val;
 }
 
 uint16_t bus_read16(bus_t *bus, uint16_t addr) {
