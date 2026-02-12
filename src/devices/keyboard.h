@@ -12,11 +12,9 @@
 
 #define KB_ROWS 8
 #define KB_COLS 8
-#define KB_MIN_HOLD_FRAMES 4  /* minimum frames to hold a key press */
 
 typedef struct {
     uint8_t matrix[KB_ROWS]; /* each byte = column bits for that row (active low) */
-    uint8_t hold[KB_ROWS][KB_COLS]; /* hold countdown per key position */
     bool    break_key;       /* BREAK key state */
 } keyboard_t;
 
