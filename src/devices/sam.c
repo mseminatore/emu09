@@ -21,14 +21,18 @@
  */
 
 static uint8_t sam_device_read(void *ctx, uint16_t addr) {
-    (void)ctx; (void)addr;
-    return 0; /* SAM registers are write-only */
+    sam_t *sam = (sam_t *)ctx;
+    /* SAM is transparent on reads — return underlying RAM */
+    return sam->bus->ram[addr];
 }
 
 static void sam_device_write(void *ctx, uint16_t addr, uint8_t val) {
     sam_t *sam = (sam_t *)ctx;
-    (void)val;
 
+    /* Write-through to RAM (SAM is transparent to data) */
+    sam->bus->ram[addr] = val;
+
+    /* Also update SAM register bits */
     int offset = addr - sam->base_addr;
     int bit = offset / 2;
     if (bit >= SAM_NUM_BITS) return;
@@ -45,6 +49,7 @@ static void sam_device_write(void *ctx, uint16_t addr, uint8_t val) {
 void sam_init(sam_t *sam, bus_t *bus, uint16_t base_addr) {
     sam->base_addr = base_addr;
     sam->reg = 0;
+    sam->bus = bus;
     bus_register_device(bus, base_addr, (uint16_t)(base_addr + (SAM_NUM_BITS * 2) - 1),
                         sam, sam_device_read, sam_device_write);
 }

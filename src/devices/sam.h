@@ -24,6 +24,7 @@
 typedef struct {
     uint16_t base_addr;
     uint16_t reg;       /* 16-bit combined register state */
+    struct bus_t *bus;  /* for write-through to RAM */
 } sam_t;
 
 void     sam_init(sam_t *sam, bus_t *bus, uint16_t base_addr);

@@ -179,8 +179,10 @@ static void cmd_go(monitor_t *mon, const char *args) {
     }
 
     printf("Running from $%04X... (Ctrl+C to break)\n", mon->cpu->pc);
+    fflush(stdout);
     mon->running = true;
     break_requested = 0;
+    int step_count = 0;
 
     while (mon->running && !break_requested) {
         if (check_breakpoint(mon, mon->cpu->pc)) {
@@ -188,7 +190,9 @@ static void cmd_go(monitor_t *mon, const char *args) {
             break;
         }
         cpu_step(mon->cpu);
-        if (mon->coco)
+        step_count++;
+        /* Only check coco_tick every 256 steps to reduce overhead */
+        if (mon->coco && (step_count & 0xFF) == 0)
             coco_tick((coco_t *)mon->coco);
         if (mon->cpu->halted) {
             printf("CPU halted at $%04X\n", mon->cpu->pc);

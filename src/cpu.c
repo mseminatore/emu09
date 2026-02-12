@@ -485,6 +485,7 @@ void cpu_reset(cpu_t *cpu) {
     cpu->cc = CC_I | CC_F;
     cpu->halted = false;
     cpu->wait_irq = false;
+    cpu->cwai = false;
     cpu->irq_line = false;
     cpu->firq_line = false;
     cpu->nmi_pending = false;
@@ -516,8 +517,11 @@ static int handle_interrupts(cpu_t *cpu) {
     /* NMI — highest priority, edge-triggered */
     if (cpu->nmi_pending) {
         cpu->nmi_pending = false;
-        CC_SET(cpu, CC_E);
-        push_regs(cpu, &cpu->s, 0xFF, true);
+        if (!cpu->cwai) {
+            CC_SET(cpu, CC_E);
+            push_regs(cpu, &cpu->s, 0xFF, true);
+        }
+        cpu->cwai = false;
         CC_SET(cpu, CC_I);
         CC_SET(cpu, CC_F);
         cpu->pc = bus_read16(cpu->bus, 0xFFFC);
@@ -526,9 +530,12 @@ static int handle_interrupts(cpu_t *cpu) {
 
     /* FIRQ — level-triggered */
     if (cpu->firq_line && !CC_TST(cpu, CC_F)) {
-        CC_CLR(cpu, CC_E);
-        push16(cpu, &cpu->s, cpu->pc);
-        push8(cpu, &cpu->s, cpu->cc);
+        if (!cpu->cwai) {
+            CC_CLR(cpu, CC_E);
+            push16(cpu, &cpu->s, cpu->pc);
+            push8(cpu, &cpu->s, cpu->cc);
+        }
+        cpu->cwai = false;
         CC_SET(cpu, CC_I);
         CC_SET(cpu, CC_F);
         cpu->pc = bus_read16(cpu->bus, 0xFFF6);
@@ -537,8 +544,11 @@ static int handle_interrupts(cpu_t *cpu) {
 
     /* IRQ — level-triggered */
     if (cpu->irq_line && !CC_TST(cpu, CC_I)) {
-        CC_SET(cpu, CC_E);
-        push_regs(cpu, &cpu->s, 0xFF, true);
+        if (!cpu->cwai) {
+            CC_SET(cpu, CC_E);
+            push_regs(cpu, &cpu->s, 0xFF, true);
+        }
+        cpu->cwai = false;
         CC_SET(cpu, CC_I);
         cpu->pc = bus_read16(cpu->bus, 0xFFF8);
         return 19;
@@ -551,9 +561,11 @@ int cpu_step(cpu_t *cpu) {
     if (cpu->halted)
         return 1;
 
-    /* Check for pending interrupts */
-    if (cpu->wait_irq)
+    /* When waiting (SYNC/CWAI), still advance cycles but don't execute */
+    if (cpu->wait_irq) {
+        cpu->cycles += 1;
         return 1;
+    }
 
     int irq_cycles = handle_interrupts(cpu);
     if (irq_cycles > 0) {
@@ -880,6 +892,7 @@ int cpu_step(cpu_t *cpu) {
         cpu->cc &= fetch8(cpu);
         CC_SET(cpu, CC_E);
         push_regs(cpu, &cpu->s, 0xFF, true);
+        cpu->cwai = true;
         cpu->wait_irq = true;
         cycles = 20; break;
     case 0x3D: /* MUL */

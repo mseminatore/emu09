@@ -35,6 +35,7 @@ typedef struct {
     /* internal state */
     bool halted;
     bool wait_irq;     /* CWAI/SYNC waiting */
+    bool cwai;         /* true if waiting due to CWAI (regs pre-pushed) */
     uint64_t cycles;   /* total cycle count */
 
     /* interrupt lines (active when true) */
