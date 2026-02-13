@@ -16,6 +16,10 @@ typedef struct {
     int      bp_count;
     bool     running;
     void *coco;  /* pointer to coco_t, NULL in standalone mode */
+    /* deferred load for CoCo mode */
+    char     deferred_file[256];
+    uint16_t deferred_exec;
+    bool     has_deferred;
 } monitor_t;
 
 void monitor_init(monitor_t *mon, cpu_t *cpu, bus_t *bus);

@@ -100,20 +100,31 @@ int main(int argc, char *argv[]) {
     }
 
     if (filename) {
-        load_result_t result;
-        if (!loader_load(&bus, filename, fmt, &result)) {
-            fprintf(stderr, "Error: failed to load '%s'\n", filename);
-            return 1;
+        if (coco_mode) {
+            /* Defer load until after BASIC initializes */
+            strncpy(mon.deferred_file, filename, sizeof(mon.deferred_file) - 1);
+            mon.deferred_file[sizeof(mon.deferred_file) - 1] = '\0';
+            mon.deferred_exec = has_exec ? exec_addr : 0;
+            mon.has_deferred = true;
+            printf("File '%s' will load after BASIC boots.\n", filename);
+            printf("Type 'g' to boot BASIC, then Ctrl+C and 'l %s'\n",
+                   filename);
+        } else {
+            load_result_t result;
+            if (!loader_load(&bus, filename, fmt, &result)) {
+                fprintf(stderr, "Error: failed to load '%s'\n", filename);
+                return 1;
+            }
+            if (has_exec) {
+                cpu.pc = exec_addr;
+            } else if (result.has_entry) {
+                cpu.pc = result.entry_addr;
+            }
+            printf("Loaded '%s'", filename);
+            if (result.has_entry || has_exec)
+                printf(", PC=$%04X", cpu.pc);
+            printf("\n");
         }
-        if (has_exec) {
-            cpu.pc = exec_addr;
-        } else if (result.has_entry) {
-            cpu.pc = result.entry_addr;
-        }
-        printf("Loaded '%s'", filename);
-        if (result.has_entry || has_exec)
-            printf(", PC=$%04X", cpu.pc);
-        printf("\n");
     }
 
     monitor_install_signal_handler(&mon);

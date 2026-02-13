@@ -166,4 +166,96 @@ void test_cpu_main(void) {
     cpu.pc = 0;
     cpu_step(&cpu);
     TESTEX("10 * 20 = 200", CPU_D(&cpu) == 200);
+
+    SUITE("Scroll loop (LDD offset,X / STD ,X++ / CMPX / BLT)");
+
+    /*
+     * Replicate adv.bin scroll routine:
+     *   PSHS A,B,X           ; 34 16
+     *   LDX  #$0400          ; 8E 04 00
+     *   LDD  32,X            ; EC 88 20
+     *   STD  ,X++            ; ED 81
+     *   CMPX #$05E0          ; 8C 05 E0
+     *   BLT  loop            ; 2D F6
+     *   STX  $471A           ; BF 47 1A (cursor pos)
+     *   LDD  #$6060          ; CC 60 60
+     * fill: STD  ,X++        ; ED 81
+     *   CMPX #$05FF          ; 8C 05 FF
+     *   BLT  fill            ; 2D F9
+     *   PULS A,B,X,PC        ; 35 96
+     */
+    bus_init(&bus);
+    cpu_init(&cpu, &bus);
+    cpu.cc = CC_I | CC_F;
+
+    /* Fill screen: row 0 = 'A' (0x41), row 1 = 'B' (0x42), rest = 'C' */
+    for (int i = 0; i < 512; i++)
+        bus.ram[0x0400 + i] = 0x43; /* 'C' */
+    for (int i = 0; i < 32; i++) {
+        bus.ram[0x0400 + i] = 0x41; /* row 0 = 'A' */
+        bus.ram[0x0420 + i] = 0x42; /* row 1 = 'B' */
+    }
+
+    /* Set up stack with return address $2000 */
+    cpu.s = 0x8000;
+    bus.ram[0x2000] = 0x12; /* NOP at return point */
+
+    /* Write scroll code at $1000 */
+    uint16_t p = 0x1000;
+    /* JSR $1010 (call scroll subroutine) */
+    bus.ram[p++] = 0xBD; bus.ram[p++] = 0x10; bus.ram[p++] = 0x10;
+    /* NOP landing pad at $1003 */
+    bus.ram[p++] = 0x12;
+
+    /* Scroll subroutine at $1010 */
+    p = 0x1010;
+    bus.ram[p++] = 0x34; bus.ram[p++] = 0x16;       /* PSHS A,B,X */
+    bus.ram[p++] = 0x8E; bus.ram[p++] = 0x04; bus.ram[p++] = 0x00; /* LDX #$0400 */
+    /* copy loop at $1015 */
+    bus.ram[p++] = 0xEC; bus.ram[p++] = 0x88; bus.ram[p++] = 0x20; /* LDD 32,X */
+    bus.ram[p++] = 0xED; bus.ram[p++] = 0x81;       /* STD ,X++ */
+    bus.ram[p++] = 0x8C; bus.ram[p++] = 0x05; bus.ram[p++] = 0xE0; /* CMPX #$05E0 */
+    bus.ram[p++] = 0x2D; bus.ram[p++] = 0xF6;       /* BLT $1015 */
+    /* save cursor, fill last line */
+    bus.ram[p++] = 0xBF; bus.ram[p++] = 0x47; bus.ram[p++] = 0x1A; /* STX $471A */
+    bus.ram[p++] = 0xCC; bus.ram[p++] = 0x60; bus.ram[p++] = 0x60; /* LDD #$6060 */
+    /* fill loop target = $1028 (STD ,X++) */
+    bus.ram[p++] = 0xED; bus.ram[p++] = 0x81;       /* STD ,X++ */
+    bus.ram[p++] = 0x8C; bus.ram[p++] = 0x05; bus.ram[p++] = 0xFF; /* CMPX #$05FF */
+    bus.ram[p++] = 0x2D; bus.ram[p++] = 0xF9;       /* BLT $1028 */
+    bus.ram[p++] = 0x35; bus.ram[p++] = 0x96;       /* PULS A,B,X,PC */
+
+    cpu.pc = 0x1000;
+    /* Run until we reach $1003 (return from JSR) or too many steps */
+    int steps = 0;
+    while (cpu.pc != 0x1003 && steps < 100000) {
+        cpu_step(&cpu);
+        steps++;
+    }
+
+    TESTEX("Scroll returns to caller", cpu.pc == 0x1003);
+    TESTEX("Row 0 now has old row 1 data (B)", bus.ram[0x0400] == 0x42);
+    TESTEX("Row 1 now has old row 2 data (C)", bus.ram[0x0420] == 0x43);
+    TESTEX("Last row filled with spaces ($60)", bus.ram[0x05E0] == 0x60);
+    TESTEX("Last byte of screen is space ($60)", bus.ram[0x05FF] == 0x60);
+    TESTEX("Cursor at $05E0", bus_read16(&bus, 0x471A) == 0x05E0);
+
+    /* Minimal STD ,X++ test */
+    SUITE("STD ,X++ isolated");
+    bus_init(&bus);
+    cpu_init(&cpu, &bus);
+    cpu.cc = CC_I | CC_F;
+    
+    /* LDD #$6060; STD ,X++; NOP */
+    bus.ram[0x1000] = 0xCC; bus.ram[0x1001] = 0x60; bus.ram[0x1002] = 0x60; /* LDD #$6060 */
+    bus.ram[0x1003] = 0xED; bus.ram[0x1004] = 0x81;                         /* STD ,X++ */
+    bus.ram[0x1005] = 0x12;                                                  /* NOP */
+    
+    cpu.pc = 0x1000;
+    cpu.x = 0x0400;
+    cpu_step(&cpu); /* LDD */
+    cpu_step(&cpu); /* STD ,X++ */
+    TESTEX("STD wrote A to [X]", bus.ram[0x0400] == 0x60);
+    TESTEX("STD wrote B to [X+1]", bus.ram[0x0401] == 0x60);
+    TESTEX("X incremented by 2", cpu.x == 0x0402);
 }

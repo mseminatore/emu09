@@ -50,8 +50,9 @@ typedef struct {
 /* Combined D register access */
 #define CPU_D(cpu)  ((uint16_t)((cpu)->a << 8) | (cpu)->b)
 #define CPU_SET_D(cpu, val) do { \
-    (cpu)->a = (uint8_t)((val) >> 8); \
-    (cpu)->b = (uint8_t)((val) & 0xFF); \
+    uint16_t _d = (val); \
+    (cpu)->a = (uint8_t)(_d >> 8); \
+    (cpu)->b = (uint8_t)(_d & 0xFF); \
 } while(0)
 
 /* CC flag helpers */

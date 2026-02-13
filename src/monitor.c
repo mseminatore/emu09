@@ -14,6 +14,7 @@ static monitor_t *active_monitor = NULL;
 static void signal_handler(int sig) {
     (void)sig;
     break_requested = 1;
+    signal(SIGINT, signal_handler);
 }
 
 void monitor_install_signal_handler(monitor_t *mon) {
@@ -27,6 +28,9 @@ void monitor_init(monitor_t *mon, cpu_t *cpu, bus_t *bus) {
     mon->bp_count = 0;
     mon->running = false;
     mon->coco = NULL;
+    mon->has_deferred = false;
+    mon->deferred_file[0] = '\0';
+    mon->deferred_exec = 0;
     memset(mon->bp_active, 0, sizeof(mon->bp_active));
 }
 
@@ -274,6 +278,15 @@ static void cmd_bp_list(monitor_t *mon) {
     if (!any) printf("No breakpoints set\n");
 }
 
+static void cmd_reset(monitor_t *mon) {
+    if (mon->coco) {
+        coco_reset((coco_t *)mon->coco);
+    }
+    cpu_reset(mon->cpu);
+    printf("Hardware reset\n");
+    cmd_registers(mon, NULL);
+}
+
 static void cmd_load(monitor_t *mon, const char *args) {
     if (!args || !*args) {
         printf("Usage: l <filename>\n");
@@ -293,6 +306,18 @@ static void cmd_load(monitor_t *mon, const char *args) {
     if (loader_load(mon->bus, filename, LOAD_FMT_AUTO, &result)) {
         printf("Loaded '%s'", filename);
         if (result.has_entry) {
+            printf(", exec=$%04X", result.entry_addr);
+        }
+        if (mon->coco && result.has_entry) {
+            /* Protect program memory: set BASIC's MEMSIZ, STRTAB, FRETOP */
+            uint16_t prot = result.entry_addr;
+            bus_write16(mon->bus, 0x0027, (uint16_t)(prot - 1)); /* MEMSIZ */
+            bus_write16(mon->bus, 0x0023, (uint16_t)(prot - 1)); /* STRTAB */
+            bus_write16(mon->bus, 0x0021, (uint16_t)(prot - 1)); /* FRETOP */
+            mon->cpu->pc = result.entry_addr;
+            printf(", PC=$%04X (BASIC protected below $%04X)",
+                   result.entry_addr, prot);
+        } else if (result.has_entry) {
             mon->cpu->pc = result.entry_addr;
             printf(", PC=$%04X", result.entry_addr);
         }
@@ -315,6 +340,7 @@ static void cmd_help(monitor_t *mon) {
     printf("  bc [n]          Clear breakpoint (all if no n)\n");
     printf("  bl              List breakpoints\n");
     printf("  l <file>        Load file (auto-detect format)\n");
+    printf("  reset           Hardware reset (reboot)\n");
     printf("  q               Quit\n");
     printf("  h               This help\n");
     if (mon->coco) {
@@ -398,7 +424,10 @@ void monitor_run(monitor_t *mon) {
 
         switch (cmd[0]) {
         case 'r': case 'R':
-            cmd_registers(mon, args);
+            if ((cmd[1] == 'e' || cmd[1] == 'E') && (cmd[2] == 's' || cmd[2] == 'S'))
+                cmd_reset(mon);
+            else
+                cmd_registers(mon, args);
             break;
         case 'd': case 'D':
             cmd_disasm(mon, args);
