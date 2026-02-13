@@ -139,6 +139,8 @@ int main(int argc, char *argv[]) {
 #ifdef EMU09_SDL
     if (coco_mode && coco.sdl_display)
         sdl_display_shutdown(coco.sdl_display);
+    if (coco_mode && coco.sound)
+        sound_shutdown(coco.sound);
 #endif
 
     return 0;

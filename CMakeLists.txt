@@ -23,7 +23,7 @@ set(EMU09_CORE_SOURCES
 )
 
 if(SDL2_FOUND)
-    list(APPEND EMU09_CORE_SOURCES src/devices/sdl_display.c)
+    list(APPEND EMU09_CORE_SOURCES src/devices/sdl_display.c src/devices/sound.c)
 endif()
 
 add_executable(emu09

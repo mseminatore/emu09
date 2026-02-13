@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "coco.h"
+#ifdef EMU09_SDL
+#include <SDL.h>
+#endif
 
 /* ---- ROM mirror: $C000-$FEFF mirrors $8000-$BEFF ---- */
 
@@ -60,25 +63,32 @@ static uint8_t pia1_read_port_b(void *ctx) {
 }
 
 static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
-    (void)ctx; (void)data; (void)ddr;
-    /* cassette output — not emulated */
+    (void)ddr;
+    /* 6-bit DAC for sound: PA bits 7-2 at $FF20 */
+#ifdef EMU09_SDL
+    {
+        coco_t *coco = (coco_t *)ctx;
+        uint8_t dac6 = (data >> 2) & 0x3F;
+        sound_update_dac(coco->sound, dac6);
+    }
+#else
+    (void)ctx;
+#endif
 }
 
 static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
     coco_t *coco = (coco_t *)ctx;
     (void)ddr;
     /*
-     * Latch VDG mode from every PB write, except BASIC's idle-loop 0xFF.
+     * Latch VDG mode from PB writes. The data is already DDR-masked.
      *
-     * BASIC's main loop writes 0xFF to PIA1 PB between FIRQ handlers.
-     * With DDR=0xF8, this produces output bits 0xF8 (CSS=1, AG=1, GM=111)
-     * which is RG6 graphics mode — not the intended text mode.
-     *
-     * Filter: reject writes where all 5 VDG output bits are high (0xF8).
+     * BASIC's idle loop writes 0xFF to PIA1 PB (raw ORB). With DDR=0xF8
+     * this produces output 0xF8, which would incorrectly switch to RG6
+     * graphics mode. Filter by checking the raw ORB value: only the idle
+     * loop writes 0xFF.
      */
-    uint8_t mode = data & 0xF8;
-    if (mode != 0xF8) {
-        coco->vdg_latched_mode = mode;
+    if (coco->pia1.orb != 0xFF) {
+        coco->vdg_latched_mode = data & 0xF8;
     }
 }
 
@@ -139,6 +149,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
 
 #ifdef EMU09_SDL
     coco->sdl_display = sdl_display_init();
+    coco->sound = sound_init();
     coco->sdl_quit = false;
     if (coco->sdl_display)
         coco->vdg_enabled = false; /* SDL replaces ANSI VDG */
@@ -155,6 +166,11 @@ void coco_reset(coco_t *coco) {
 }
 
 void coco_tick(coco_t *coco) {
+    /* Flush audio samples based on elapsed CPU cycles */
+#ifdef EMU09_SDL
+    sound_flush(coco->sound, coco->cpu->cycles);
+#endif
+
     /*
      * Two-phase frame rendering:
      * Phase 1 (frame boundary): fire vsync FIRQ, set refresh_pending
@@ -165,6 +181,9 @@ void coco_tick(coco_t *coco) {
     if (coco->refresh_pending) {
         coco->refresh_pending = false;
 
+        /* Use VDG mode latched from PIA1 PB (filtered to exclude idle loop) */
+        uint8_t vdg_mode = coco->vdg_latched_mode;
+
 #ifdef EMU09_SDL
         if (coco->sdl_display) {
             bool key_down, quit;
@@ -174,13 +193,13 @@ void coco_tick(coco_t *coco) {
                 if (key) keyboard_key_event(&coco->keyboard, key, key_down);
             }
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
-                                coco->vdg_latched_mode);
+                                vdg_mode);
         } else
 #endif
         {
             keyboard_update(&coco->keyboard);
             if (coco->vdg_enabled) {
-                vdg_set_mode(&coco->vdg, coco->vdg_latched_mode);
+                vdg_set_mode(&coco->vdg, vdg_mode);
                 vdg_refresh(&coco->vdg, coco->bus, &coco->sam);
             }
         }
@@ -193,11 +212,24 @@ void coco_tick(coco_t *coco) {
     if (elapsed >= COCO_CYCLES_PER_FRAME) {
         coco->last_frame_cycles = coco->cpu->cycles;
 
-        /* Generate vsync — triggers PIA1 CB1 → FIRQ */
-        pia_set_cb1(&coco->pia1, true);
-        pia_set_cb1(&coco->pia1, false);
+        /* Real-time throttle: wait until ~16.6ms have passed since last frame */
+#ifdef EMU09_SDL
+        {
+            uint32_t now = SDL_GetTicks();
+            uint32_t frame_ms = 1000 / COCO_FRAME_RATE; /* ~16ms */
+            uint32_t dt = now - coco->last_frame_ticks;
+            if (dt < frame_ms) {
+                SDL_Delay(frame_ms - dt);
+            }
+            coco->last_frame_ticks = SDL_GetTicks();
+        }
+#endif
 
-        /* Defer display refresh to next tick (after FIRQ handler runs) */
+        /* Generate vsync — triggers PIA0 CB1 → IRQ (60Hz timer) */
+        pia_set_cb1(&coco->pia0, true);
+        pia_set_cb1(&coco->pia0, false);
+
+        /* Defer display refresh to next tick (after IRQ handler runs) */
         coco->refresh_pending = true;
     }
 }

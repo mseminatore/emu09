@@ -10,6 +10,7 @@
 
 #ifdef EMU09_SDL
 #include "devices/sdl_display.h"
+#include "devices/sound.h"
 #endif
 
 /* CoCo timing: 6809E at 0.895 MHz, 60 Hz frame rate */
@@ -28,12 +29,14 @@ typedef struct {
     bus_t     *bus;
 
     uint64_t   last_frame_cycles;  /* cycle count at last frame */
+    uint32_t   last_frame_ticks;   /* SDL ticks at last frame (for throttling) */
     bool       vdg_enabled;        /* whether to render VDG output */
     bool       refresh_pending;    /* display refresh deferred until after FIRQ */
     uint8_t    vdg_latched_mode;   /* VDG mode latched from PIA1 PB writes */
 
 #ifdef EMU09_SDL
     sdl_display_t *sdl_display;    /* SDL2 display window */
+    sound_t       *sound;          /* SDL2 audio output */
     bool       sdl_quit;           /* SDL window close requested */
 #endif
 } coco_t;
