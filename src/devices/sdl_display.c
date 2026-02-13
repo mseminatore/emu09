@@ -363,17 +363,17 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             case SDLK_u: return shifted ? 'U' : 'u'; case SDLK_v: return shifted ? 'V' : 'v';
             case SDLK_w: return shifted ? 'W' : 'w'; case SDLK_x: return shifted ? 'X' : 'x';
             case SDLK_y: return shifted ? 'Y' : 'y'; case SDLK_z: return shifted ? 'Z' : 'z';
-            /* Numbers — shifted maps to CoCo shifted punctuation */
-            case SDLK_0: return shifted ? '(' : '0';  /* Shift+0 = ( on PC, not same as CoCo but close */
+            /* Numbers — shifted produces PC equivalents */
+            case SDLK_0: return shifted ? ')' : '0';
             case SDLK_1: return shifted ? '!' : '1';
             case SDLK_2: return shifted ? '@' : '2';
             case SDLK_3: return shifted ? '#' : '3';
             case SDLK_4: return shifted ? '$' : '4';
             case SDLK_5: return shifted ? '%' : '5';
-            case SDLK_6: return shifted ? '&' : '6';
-            case SDLK_7: return shifted ? '\'' : '7';
+            case SDLK_6: return shifted ? '^' : '6';   /* ^ not on CoCo — unmapped */
+            case SDLK_7: return shifted ? '&' : '7';
             case SDLK_8: return shifted ? '*' : '8';
-            case SDLK_9: return shifted ? ')' : '9';
+            case SDLK_9: return shifted ? '(' : '9';
             /* Punctuation */
             case SDLK_SPACE:      return ' ';
             case SDLK_RETURN:     return '\r';

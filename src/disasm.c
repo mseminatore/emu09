@@ -157,10 +157,10 @@ int disasm_instruction(bus_t *bus, uint16_t addr, char *buf, int buf_size) {
         /* Determine mnemonic for page 2 */
         if (op_lo == 0x03) mn = "CMPD";
         else if (op_lo == 0x0C) mn = "CMPY";
-        else if (op_lo == 0x0E) mn = "LDY";
-        else if (op_lo == 0x0F) mn = "STY";
-        else if (op2 == 0xCE || op2 == 0xDE || op2 == 0xEE || op2 == 0xFE) { mn = "LDS"; mode_bits = (op2 - 0xCE >= 0x10) ? (op2 >= 0xFE ? 3 : (op2 >= 0xEE ? 2 : 1)) : 0; }
-        else if (op2 == 0xDF || op2 == 0xEF || op2 == 0xFF) { mn = "STS"; mode_bits = op2 >= 0xFF ? 3 : (op2 >= 0xEF ? 2 : 1); }
+        else if (op_lo == 0x0E && op2 < 0xC0) mn = "LDY";
+        else if (op_lo == 0x0F && op2 < 0xC0) mn = "STY";
+        else if (op2 == 0xCE || op2 == 0xDE || op2 == 0xEE || op2 == 0xFE) { mn = "LDS"; }
+        else if (op2 == 0xCF || op2 == 0xDF || op2 == 0xEF || op2 == 0xFF) { mn = "STS"; }
         else if (op2 == 0x3F) { snprintf(buf, buf_size, "SWI2"); return 2; }
 
         if (mn) {
