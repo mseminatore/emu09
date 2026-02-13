@@ -21,13 +21,21 @@ static void rom_mirror_write(void *ctx, uint16_t addr, uint8_t val) {
 
 static uint8_t pia0_read_port_a(void *ctx) {
     coco_t *coco = (coco_t *)ctx;
-    uint8_t row_select = pia_get_port_b_output(&coco->pia0);
-    return keyboard_read(&coco->keyboard, row_select);
+    /* Use ORB directly as column select — on real CoCo, PIA0 DDRB=0 but
+     * the keyboard scan writes patterns to ORB and reads them back via
+     * Port B (which returns ORB per MC6821 spec). PB selects columns,
+     * PA returns row data. */
+    uint8_t col_select = coco->pia0.orb;
+    return keyboard_read(&coco->keyboard, col_select);
 }
 
 static uint8_t pia0_read_port_b(void *ctx) {
     (void)ctx;
-    return 0xFF; /* no peripheral input on port B */
+    /* PB7-3: active joystick comparator, keyboard column
+     * PB2: RAM size (1=16K, 0=32K/64K)
+     * PB1: single-bit sound input
+     * PB0: RS-232 / printer busy */
+    return 0xFF & ~0x04;  /* PB2=0: 32K RAM */
 }
 
 static void pia0_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
@@ -59,7 +67,19 @@ static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
 static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
     coco_t *coco = (coco_t *)ctx;
     (void)ddr;
-    vdg_set_mode(&coco->vdg, data);
+    /*
+     * Latch VDG mode from every PB write, except BASIC's idle-loop 0xFF.
+     *
+     * BASIC's main loop writes 0xFF to PIA1 PB between FIRQ handlers.
+     * With DDR=0xF8, this produces output bits 0xF8 (AG=1, GM=111, CSS=1)
+     * which is RG6 graphics mode — not the intended text mode.
+     *
+     * Filter: reject writes where all 5 VDG output bits are high (0xF8).
+     */
+    uint8_t mode = data & 0xF8;
+    if (mode != 0xF8) {
+        coco->vdg_latched_mode = mode;
+    }
 }
 
 /* ---- IRQ callbacks ---- */
@@ -81,6 +101,11 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->bus = bus;
     coco->last_frame_cycles = 0;
     coco->vdg_enabled = true;
+    coco->refresh_pending = false;
+    coco->vdg_latched_mode = 0;
+
+    /* CoCo 1/2: 32K RAM with address folding below $8000 */
+    bus->ram_size = 0x8000;  /* 32K */
 
     /* Initialize devices and register on bus */
     pia_init(&coco->pia0, bus, 0xFF00);
@@ -130,13 +155,17 @@ void coco_reset(coco_t *coco) {
 }
 
 void coco_tick(coco_t *coco) {
-    uint64_t elapsed = coco->cpu->cycles - coco->last_frame_cycles;
+    /*
+     * Two-phase frame rendering:
+     * Phase 1 (frame boundary): fire vsync FIRQ, set refresh_pending
+     * Phase 2 (next coco_tick): refresh display after FIRQ handler has run
+     */
 
-    if (elapsed >= COCO_CYCLES_PER_FRAME) {
-        coco->last_frame_cycles = coco->cpu->cycles;
+    /* Phase 2: deferred display refresh (FIRQ handler has completed) */
+    if (coco->refresh_pending) {
+        coco->refresh_pending = false;
 
 #ifdef EMU09_SDL
-        /* Poll SDL events for keyboard */
         if (coco->sdl_display) {
             bool key_down, quit;
             int key;
@@ -144,24 +173,32 @@ void coco_tick(coco_t *coco) {
                 if (quit) { coco->sdl_quit = true; break; }
                 if (key) keyboard_key_event(&coco->keyboard, key, key_down);
             }
-            /* Refresh SDL display */
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
-                                coco->vdg.mode_bits);
+                                coco->vdg_latched_mode);
         } else
 #endif
         {
-            /* Fallback: terminal keyboard + ANSI VDG */
             keyboard_update(&coco->keyboard);
-            if (coco->vdg_enabled)
+            if (coco->vdg_enabled) {
+                vdg_set_mode(&coco->vdg, coco->vdg_latched_mode);
                 vdg_refresh(&coco->vdg, coco->bus, &coco->sam);
+            }
         }
+
+        keyboard_frame_tick(&coco->keyboard);
+    }
+
+    /* Phase 1: frame boundary — fire vsync FIRQ */
+    uint64_t elapsed = coco->cpu->cycles - coco->last_frame_cycles;
+    if (elapsed >= COCO_CYCLES_PER_FRAME) {
+        coco->last_frame_cycles = coco->cpu->cycles;
 
         /* Generate vsync — triggers PIA1 CB1 → FIRQ */
         pia_set_cb1(&coco->pia1, true);
         pia_set_cb1(&coco->pia1, false);
 
-        /* Tick hold counters for SDL keyboard */
-        keyboard_frame_tick(&coco->keyboard);
+        /* Defer display refresh to next tick (after FIRQ handler runs) */
+        coco->refresh_pending = true;
     }
 }
 

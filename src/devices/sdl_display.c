@@ -170,20 +170,17 @@ static const uint32_t sg4_colors_css1[8] = {
     0xFFAA0000, /* 7: red */
 };
 
-/* CoCo green phosphor colors */
-#define COLOR_FG  0xFF00FF00  /* bright green */
-#define COLOR_BG  0xFF003300  /* dark green background */
-#define COLOR_FG_INV 0xFF003300
-#define COLOR_BG_INV 0xFF00FF00
+/* CoCo text mode colors — CSS selects color set */
+#define COLOR_FG_CSS0  0xFF00FF00  /* CSS=0: bright green */
+#define COLOR_BG_CSS0  0xFF003300  /* CSS=0: dark green background */
+#define COLOR_FG_CSS1  0xFFFF8800  /* CSS=1: orange */
+#define COLOR_BG_CSS1  0xFF331100  /* CSS=1: dark orange background */
 
 struct sdl_display {
     SDL_Window   *window;
     SDL_Renderer *renderer;
     SDL_Texture  *texture;
     uint32_t      pixels[COCO_SCREEN_W * COCO_SCREEN_H];
-    uint8_t       last_screen[512]; /* 32×16 */
-    uint8_t       last_mode;
-    bool          first_refresh;
 };
 
 sdl_display_t *sdl_display_init(void) {
@@ -225,9 +222,6 @@ sdl_display_t *sdl_display_init(void) {
         SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         COCO_SCREEN_W, COCO_SCREEN_H);
 
-    disp->first_refresh = true;
-    disp->last_mode = 0;
-    memset(disp->last_screen, 0, sizeof(disp->last_screen));
     memset(disp->pixels, 0, sizeof(disp->pixels));
 
     return disp;
@@ -287,7 +281,7 @@ static void draw_sg4(uint32_t *pixels, int cx, int cy, uint8_t byte, bool css) {
             int x = px + col;
             int y = py + row;
             if (x < COCO_SCREEN_W && y < COCO_SCREEN_H) {
-                pixels[y * COCO_SCREEN_W + x] = lit ? color : COLOR_BG;
+                pixels[y * COCO_SCREEN_W + x] = lit ? color : 0xFF000000;
             }
         }
     }
@@ -298,28 +292,22 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
     if (!disp) return;
 
     uint16_t vram_base = sam_get_video_base(sam);
-    bool css = (vdg_mode_bits & 0x10) != 0;
-    bool ag = (vdg_mode_bits & 0x08) != 0;
+    bool css = (vdg_mode_bits & 0x08) != 0;  /* PB3: CSS color set */
+    bool ag = (vdg_mode_bits & 0x80) != 0;   /* PB7: A/G alpha/graphics */
 
     /* Read current video RAM */
     uint8_t screen[512];
     for (int i = 0; i < 512; i++)
         screen[i] = bus_read8(bus, (uint16_t)(vram_base + i));
 
-    /* Skip if nothing changed */
-    if (!disp->first_refresh && disp->last_mode == vdg_mode_bits &&
-        memcmp(screen, disp->last_screen, 512) == 0)
-        return;
-
-    memcpy(disp->last_screen, screen, 512);
-    disp->last_mode = vdg_mode_bits;
-    disp->first_refresh = false;
-
+    /* Render pixel buffer from VRAM every frame */
     if (ag) {
         /* Graphics mode — render as black for now */
         memset(disp->pixels, 0, sizeof(disp->pixels));
     } else {
         /* Text / SG4 mode — 32 columns × 16 rows */
+        uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;
+        uint32_t bg = css ? COLOR_BG_CSS1 : COLOR_BG_CSS0;
         for (int row = 0; row < 16; row++) {
             for (int col = 0; col < 32; col++) {
                 uint8_t byte = screen[row * 32 + col];
@@ -327,15 +315,18 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
                     draw_sg4(disp->pixels, col, row, byte, css);
                 } else if (byte & 0x40) {
                     /* Inverse video */
-                    draw_char(disp->pixels, col, row, byte, COLOR_FG_INV, COLOR_BG_INV);
+                    draw_char(disp->pixels, col, row, byte, bg, fg);
                 } else {
-                    draw_char(disp->pixels, col, row, byte, COLOR_FG, COLOR_BG);
+                    draw_char(disp->pixels, col, row, byte, fg, bg);
                 }
             }
         }
     }
 
-    SDL_UpdateTexture(disp->texture, NULL, disp->pixels, COCO_SCREEN_W * sizeof(uint32_t));
+    SDL_UpdateTexture(disp->texture, NULL, disp->pixels,
+                      COCO_SCREEN_W * sizeof(uint32_t));
+
+    SDL_SetRenderDrawColor(disp->renderer, 0, 0, 0, 255);
     SDL_RenderClear(disp->renderer);
     SDL_RenderCopy(disp->renderer, disp->texture, NULL, NULL);
     SDL_RenderPresent(disp->renderer);
@@ -355,34 +346,46 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
         case SDL_KEYDOWN:
         case SDL_KEYUP:
             *key_down = (ev.type == SDL_KEYDOWN);
+            {
+            bool shifted = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
             switch (ev.key.keysym.sym) {
             /* Letters */
-            case SDLK_a: return 'a'; case SDLK_b: return 'b'; case SDLK_c: return 'c';
-            case SDLK_d: return 'd'; case SDLK_e: return 'e'; case SDLK_f: return 'f';
-            case SDLK_g: return 'g'; case SDLK_h: return 'h'; case SDLK_i: return 'i';
-            case SDLK_j: return 'j'; case SDLK_k: return 'k'; case SDLK_l: return 'l';
-            case SDLK_m: return 'm'; case SDLK_n: return 'n'; case SDLK_o: return 'o';
-            case SDLK_p: return 'p'; case SDLK_q: return 'q'; case SDLK_r: return 'r';
-            case SDLK_s: return 's'; case SDLK_t: return 't'; case SDLK_u: return 'u';
-            case SDLK_v: return 'v'; case SDLK_w: return 'w'; case SDLK_x: return 'x';
-            case SDLK_y: return 'y'; case SDLK_z: return 'z';
-            /* Numbers */
-            case SDLK_0: return '0'; case SDLK_1: return '1'; case SDLK_2: return '2';
-            case SDLK_3: return '3'; case SDLK_4: return '4'; case SDLK_5: return '5';
-            case SDLK_6: return '6'; case SDLK_7: return '7'; case SDLK_8: return '8';
-            case SDLK_9: return '9';
+            case SDLK_a: return shifted ? 'A' : 'a'; case SDLK_b: return shifted ? 'B' : 'b';
+            case SDLK_c: return shifted ? 'C' : 'c'; case SDLK_d: return shifted ? 'D' : 'd';
+            case SDLK_e: return shifted ? 'E' : 'e'; case SDLK_f: return shifted ? 'F' : 'f';
+            case SDLK_g: return shifted ? 'G' : 'g'; case SDLK_h: return shifted ? 'H' : 'h';
+            case SDLK_i: return shifted ? 'I' : 'i'; case SDLK_j: return shifted ? 'J' : 'j';
+            case SDLK_k: return shifted ? 'K' : 'k'; case SDLK_l: return shifted ? 'L' : 'l';
+            case SDLK_m: return shifted ? 'M' : 'm'; case SDLK_n: return shifted ? 'N' : 'n';
+            case SDLK_o: return shifted ? 'O' : 'o'; case SDLK_p: return shifted ? 'P' : 'p';
+            case SDLK_q: return shifted ? 'Q' : 'q'; case SDLK_r: return shifted ? 'R' : 'r';
+            case SDLK_s: return shifted ? 'S' : 's'; case SDLK_t: return shifted ? 'T' : 't';
+            case SDLK_u: return shifted ? 'U' : 'u'; case SDLK_v: return shifted ? 'V' : 'v';
+            case SDLK_w: return shifted ? 'W' : 'w'; case SDLK_x: return shifted ? 'X' : 'x';
+            case SDLK_y: return shifted ? 'Y' : 'y'; case SDLK_z: return shifted ? 'Z' : 'z';
+            /* Numbers — shifted produces PC equivalents */
+            case SDLK_0: return shifted ? ')' : '0';
+            case SDLK_1: return shifted ? '!' : '1';
+            case SDLK_2: return shifted ? '@' : '2';
+            case SDLK_3: return shifted ? '#' : '3';
+            case SDLK_4: return shifted ? '$' : '4';
+            case SDLK_5: return shifted ? '%' : '5';
+            case SDLK_6: return shifted ? '^' : '6';   /* ^ not on CoCo — unmapped */
+            case SDLK_7: return shifted ? '&' : '7';
+            case SDLK_8: return shifted ? '*' : '8';
+            case SDLK_9: return shifted ? '(' : '9';
             /* Punctuation */
             case SDLK_SPACE:      return ' ';
             case SDLK_RETURN:     return '\r';
             case SDLK_BACKSPACE:  return 0x08;
-            case SDLK_SEMICOLON:  return ';';
-            case SDLK_COLON:      return ':';
-            case SDLK_COMMA:      return ',';
-            case SDLK_PERIOD:     return '.';
-            case SDLK_SLASH:      return '/';
-            case SDLK_MINUS:      return '-';
-            case SDLK_EQUALS:     return '=';
-            case SDLK_AT:         return '@';
+            case SDLK_SEMICOLON:  return shifted ? ':' : ';';
+            case SDLK_QUOTE:      return shifted ? '"' : '\'';
+            case SDLK_COMMA:      return shifted ? '<' : ',';
+            case SDLK_PERIOD:     return shifted ? '>' : '.';
+            case SDLK_SLASH:      return shifted ? '?' : '/';
+            case SDLK_MINUS:      return shifted ? '=' : '-';  /* CoCo: Shift+- = = */
+            case SDLK_EQUALS:     return shifted ? '+' : '=';
+            case SDLK_LEFTBRACKET:  return 0;  /* no CoCo equivalent */
             /* Arrow keys */
             case SDLK_UP:    return 0x80;
             case SDLK_DOWN:  return 0x81;
@@ -393,6 +396,7 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             case SDLK_LSHIFT:
             case SDLK_RSHIFT:    return 0x85; /* SHIFT */
             default: return 0;
+            }
             }
         }
     }

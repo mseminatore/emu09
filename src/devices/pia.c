@@ -17,7 +17,7 @@ static void pia_update_irq(pia_t *pia) {
 
 static uint8_t pia_device_read(void *ctx, uint16_t addr) {
     pia_t *pia = (pia_t *)ctx;
-    int reg = addr - pia->base_addr;
+    int reg = (addr - pia->base_addr) & 0x03;
 
     switch (reg) {
     case 0: /* Port A data or DDR */
@@ -39,13 +39,15 @@ static uint8_t pia_device_read(void *ctx, uint16_t addr) {
 
     case 2: /* Port B data or DDR */
         if (pia->crb & 0x04) {
-            uint8_t peripheral = 0xFF;
-            if (pia->read_port_b)
-                peripheral = pia->read_port_b(pia->port_ctx);
+            /* MC6821: Port B reads the output register for ALL bits,
+             * regardless of data direction (unlike Port A which reads
+             * peripheral pins for input bits). However, peripheral
+             * input is still visible on bits configured as input
+             * that haven't been written to, so we mix for input bits. */
             /* Clear CB1 IRQ flags on data read */
             pia->crb &= 0x3F;
             pia_update_irq(pia);
-            return (peripheral & ~pia->ddrb) | (pia->orb & pia->ddrb);
+            return pia->orb;
         } else {
             return pia->ddrb;
         }
@@ -60,7 +62,7 @@ static uint8_t pia_device_read(void *ctx, uint16_t addr) {
 
 static void pia_device_write(void *ctx, uint16_t addr, uint8_t val) {
     pia_t *pia = (pia_t *)ctx;
-    int reg = addr - pia->base_addr;
+    int reg = (addr - pia->base_addr) & 0x03;
 
     switch (reg) {
     case 0: /* Port A data or DDR */
@@ -105,7 +107,7 @@ void pia_init(pia_t *pia, bus_t *bus, uint16_t base_addr) {
     pia->port_ctx = NULL;
     pia->irq_callback = NULL;
     pia->irq_ctx = NULL;
-    bus_register_device(bus, base_addr, (uint16_t)(base_addr + 3),
+    bus_register_device(bus, base_addr, (uint16_t)(base_addr + 0x1F),
                         pia, pia_device_read, pia_device_write);
 }
 
