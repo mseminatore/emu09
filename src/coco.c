@@ -71,7 +71,7 @@ static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
      * Latch VDG mode from every PB write, except BASIC's idle-loop 0xFF.
      *
      * BASIC's main loop writes 0xFF to PIA1 PB between FIRQ handlers.
-     * With DDR=0xF8, this produces output bits 0xF8 (AG=1, GM=111, CSS=1)
+     * With DDR=0xF8, this produces output bits 0xF8 (CSS=1, AG=1, GM=111)
      * which is RG6 graphics mode — not the intended text mode.
      *
      * Filter: reject writes where all 5 VDG output bits are high (0xF8).

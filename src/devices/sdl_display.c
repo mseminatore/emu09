@@ -176,6 +176,28 @@ static const uint32_t sg4_colors_css1[8] = {
 #define COLOR_FG_CSS1  0xFFFF8800  /* CSS=1: orange */
 #define COLOR_BG_CSS1  0xFF331100  /* CSS=1: dark orange background */
 
+/* ---- Graphics mode palettes ---- */
+
+/* 4-color modes (CG1/CG2/CG3/CG6): 2 bits per pixel → 4 colors */
+static const uint32_t gfx_4color_css0[4] = {
+    0xFF00AA00, /* 0: green */
+    0xFFAAAA00, /* 1: yellow */
+    0xFF0000AA, /* 2: blue */
+    0xFFAA0000, /* 3: red */
+};
+
+static const uint32_t gfx_4color_css1[4] = {
+    0xFFFFFFFF, /* 0: buff */
+    0xFF00AAAA, /* 1: cyan */
+    0xFFAA00AA, /* 2: magenta */
+    0xFFFF5500, /* 3: orange */
+};
+
+/* 2-color modes (RG1/RG2/RG3/RG6): 1 bit per pixel */
+#define GFX_2COLOR_BG       0xFF000000  /* black background */
+#define GFX_2COLOR_FG_CSS0  0xFF00FF00  /* CSS=0: green */
+#define GFX_2COLOR_FG_CSS1  0xFFFFFFFF  /* CSS=1: buff/white */
+
 struct sdl_display {
     SDL_Window   *window;
     SDL_Renderer *renderer;
@@ -292,8 +314,8 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
     if (!disp) return;
 
     uint16_t vram_base = sam_get_video_base(sam);
-    bool css = (vdg_mode_bits & 0x08) != 0;  /* PB3: CSS color set */
-    bool ag = (vdg_mode_bits & 0x80) != 0;   /* PB7: A/G alpha/graphics */
+    bool css = (vdg_mode_bits & 0x80) != 0;  /* PB7: CSS color set */
+    bool ag = (vdg_mode_bits & 0x40) != 0;   /* PB6: A/G alpha/graphics */
 
     /* Read current video RAM */
     uint8_t screen[512];
@@ -302,8 +324,93 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
 
     /* Render pixel buffer from VRAM every frame */
     if (ag) {
-        /* Graphics mode — render as black for now */
-        memset(disp->pixels, 0, sizeof(disp->pixels));
+        /* Graphics mode: decode GM2(PB3):GM1(PB4):GM0(PB5) */
+        uint8_t gm = (uint8_t)(((vdg_mode_bits >> 1) & 0x04) |
+                               ((vdg_mode_bits >> 3) & 0x02) |
+                               ((vdg_mode_bits >> 5) & 0x01));
+
+        /*
+         * VDG graphics modes (AG=1):
+         *   GM  Mode  Native res  Colors  Bits/px  Bytes/row
+         *   0   CG1   64×64       4       2        16
+         *   1   RG1   128×64      2       1        16
+         *   2   CG2   128×64      4       2        32
+         *   3   RG2   128×96      2       1        16
+         *   4   CG3   128×96      4       2        32
+         *   5   RG3   128×192     2       1        16
+         *   6   CG6   128×192     4       2        32
+         *   7   RG6   256×192     2       1        32
+         */
+        static const struct {
+            int width;        /* native pixel width */
+            int height;       /* native pixel height */
+            int bytes_per_row;
+            int bpp;          /* bits per pixel: 1 or 2 */
+        } gfx_modes[8] = {
+            { 64,  64, 16, 2}, /* CG1 */
+            {128,  64, 16, 1}, /* RG1 */
+            {128,  64, 32, 2}, /* CG2 */
+            {128,  96, 16, 1}, /* RG2 */
+            {128,  96, 32, 2}, /* CG3 */
+            {128, 192, 16, 1}, /* RG3 */
+            {128, 192, 32, 2}, /* CG6 */
+            {256, 192, 32, 1}, /* RG6 */
+        };
+
+        int native_w = gfx_modes[gm].width;
+        int native_h = gfx_modes[gm].height;
+        int bpr = gfx_modes[gm].bytes_per_row;
+        int bpp = gfx_modes[gm].bpp;
+
+        int scale_x = COCO_SCREEN_W / native_w;
+        int scale_y = COCO_SCREEN_H / native_h;
+
+        const uint32_t *pal4 = css ? gfx_4color_css1 : gfx_4color_css0;
+        uint32_t fg2 = css ? GFX_2COLOR_FG_CSS1 : GFX_2COLOR_FG_CSS0;
+
+        for (int row = 0; row < native_h; row++) {
+            /* Read one row of VRAM */
+            uint16_t row_addr = (uint16_t)(vram_base + row * bpr);
+            int px = 0; /* output pixel x */
+
+            for (int col = 0; col < bpr; col++) {
+                uint8_t byte = bus_read8(bus, (uint16_t)(row_addr + col));
+
+                if (bpp == 2) {
+                    /* 4-color: 4 pixels per byte (2 bits each, MSB first) */
+                    for (int bit = 6; bit >= 0; bit -= 2) {
+                        uint32_t color = pal4[(byte >> bit) & 0x03];
+                        for (int sx = 0; sx < scale_x; sx++) {
+                            int out_x = px * scale_x + sx;
+                            if (out_x < COCO_SCREEN_W) {
+                                for (int sy = 0; sy < scale_y; sy++) {
+                                    int out_y = row * scale_y + sy;
+                                    if (out_y < COCO_SCREEN_H)
+                                        disp->pixels[out_y * COCO_SCREEN_W + out_x] = color;
+                                }
+                            }
+                        }
+                        px++;
+                    }
+                } else {
+                    /* 2-color: 8 pixels per byte (1 bit each, MSB first) */
+                    for (int bit = 7; bit >= 0; bit--) {
+                        uint32_t color = (byte & (1 << bit)) ? fg2 : GFX_2COLOR_BG;
+                        for (int sx = 0; sx < scale_x; sx++) {
+                            int out_x = px * scale_x + sx;
+                            if (out_x < COCO_SCREEN_W) {
+                                for (int sy = 0; sy < scale_y; sy++) {
+                                    int out_y = row * scale_y + sy;
+                                    if (out_y < COCO_SCREEN_H)
+                                        disp->pixels[out_y * COCO_SCREEN_W + out_x] = color;
+                                }
+                            }
+                        }
+                        px++;
+                    }
+                }
+            }
+        }
     } else {
         /* Text / SG4 mode — 32 columns × 16 rows */
         uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;

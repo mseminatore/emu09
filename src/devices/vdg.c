@@ -83,8 +83,8 @@ void vdg_set_mode(vdg_t *vdg, uint8_t pia1b_output) {
 
 void vdg_refresh(vdg_t *vdg, bus_t *bus, sam_t *sam) {
     uint16_t vram_base = sam_get_video_base(sam);
-    bool ag = (vdg->mode_bits & 0x80) != 0;  /* PB7: A/G bit */
-    bool css = (vdg->mode_bits & 0x08) != 0;  /* PB3: CSS bit */
+    bool ag = (vdg->mode_bits & 0x40) != 0;   /* PB6: A/G bit */
+    bool css = (vdg->mode_bits & 0x80) != 0;  /* PB7: CSS bit */
 
     /* Read current video RAM */
     uint8_t screen[VDG_TEXT_SIZE];

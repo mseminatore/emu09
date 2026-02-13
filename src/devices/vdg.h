@@ -10,12 +10,12 @@
  * MC6847 VDG (Video Display Generator)
  * Text-mode terminal rendering using ANSI escape codes
  *
- * VDG mode bits (from PIA1 port B):
- *   Bit 4: CSS  (color set select)
- *   Bit 3: A/G  (alpha/graphics: 0=alpha, 1=graphics)
- *   Bit 7: GM2  \
- *   Bit 6: GM1   > graphics mode select
+ * VDG mode bits (from PIA1 port B, masked to upper 5 bits):
+ *   Bit 3: GM2  \
+ *   Bit 4: GM1   > graphics mode select
  *   Bit 5: GM0  /
+ *   Bit 6: A/G  (alpha/graphics: 0=alpha, 1=graphics)
+ *   Bit 7: CSS  (color set select)
  *
  * In alphanumeric mode (A/G=0):
  *   - 32×16 display, internal character generator
