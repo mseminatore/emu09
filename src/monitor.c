@@ -401,6 +401,10 @@ void monitor_run(monitor_t *mon) {
     cmd_registers(mon, NULL);
     printf("\n");
 
+    if (mon->auto_start) {
+        cmd_go(mon, NULL);
+    }
+
     while (1) {
         printf("emu09> ");
         fflush(stdout);

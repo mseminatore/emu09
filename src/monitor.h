@@ -20,6 +20,7 @@ typedef struct {
     char     deferred_file[256];
     uint16_t deferred_exec;
     bool     has_deferred;
+    bool     auto_start; /* start execution immediately */
 } monitor_t;
 
 void monitor_init(monitor_t *mon, cpu_t *cpu, bus_t *bus);

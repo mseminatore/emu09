@@ -21,6 +21,7 @@ static void usage(const char *prog) {
     fprintf(stderr, "  -basic FILE    Load Color BASIC ROM at $A000\n");
     fprintf(stderr, "  -extbasic FILE Load Extended BASIC ROM at $8000\n");
     fprintf(stderr, "  -rom FILE ADDR Load ROM file at address (hex)\n");
+    fprintf(stderr, "  -monitor        Start in monitor (default: auto-run)\n");
     fprintf(stderr, "  -h              Show this help\n");
 }
 
@@ -32,6 +33,7 @@ int main(int argc, char *argv[]) {
     monitor_t mon;
 
     bool coco_mode = false;
+    bool start_in_monitor = false;
     load_format_t fmt = LOAD_FMT_AUTO;
     const char *filename = NULL;
     uint16_t exec_addr = 0;
@@ -64,6 +66,8 @@ int main(int argc, char *argv[]) {
         } else if (strcmp(argv[i], "-rom") == 0 && i + 2 < argc) {
             rom_file = argv[++i];
             rom_addr = (uint16_t)strtoul(argv[++i], NULL, 16);
+        } else if (strcmp(argv[i], "-monitor") == 0) {
+            start_in_monitor = true;
         } else if (strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
             return 0;
@@ -128,6 +132,8 @@ int main(int argc, char *argv[]) {
     }
 
     monitor_install_signal_handler(&mon);
+    if (!start_in_monitor)
+        mon.auto_start = true;
     monitor_run(&mon);
 
 #ifdef EMU09_SDL
