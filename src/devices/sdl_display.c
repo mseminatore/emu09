@@ -385,7 +385,7 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             case SDLK_SLASH:      return shifted ? '?' : '/';
             case SDLK_MINUS:      return shifted ? '=' : '-';  /* CoCo: Shift+- = = */
             case SDLK_EQUALS:     return shifted ? '+' : '=';
-            case SDLK_LEFTBRACKET:  return '@';  /* [ → @ on CoCo */
+            case SDLK_LEFTBRACKET:  return 0;  /* no CoCo equivalent */
             /* Arrow keys */
             case SDLK_UP:    return 0x80;
             case SDLK_DOWN:  return 0x81;
