@@ -31,5 +31,9 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
    Sets *quit to true if window closed. */
 int  sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit);
 
+/* Get mouse position mapped to joystick range (0-63).
+   Returns false if mouse is not over the window. */
+bool sdl_display_get_mouse_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y);
+
 #endif /* EMU09_SDL */
 #endif /* SDL_DISPLAY_H */

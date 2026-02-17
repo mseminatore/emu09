@@ -71,6 +71,8 @@ emu09 [options] [file]
 | `-basic FILE`       | Load Color BASIC ROM at `$A000` (implies `-coco`) |
 | `-extbasic FILE`    | Load Extended Color BASIC ROM at `$8000`        |
 | `-rom FILE ADDR`    | Load a ROM file at the specified address        |
+| `-cartridge FILE`   | Load cartridge ROM at `$C000` (implies `-coco`)  |
+| `-monitor`          | Start in debug monitor (default: auto-run)      |
 | `-h`                | Show help                                      |
 
 ### Examples
@@ -87,6 +89,9 @@ emu09 -coco -basic roms/bas11.rom
 
 # Boot with Color BASIC and Extended BASIC
 emu09 -coco -basic roms/bas11.rom -extbasic roms/extbas10.rom
+
+# Boot a cartridge ROM (e.g. EDTASM+)
+emu09 -basic roms/bas11.rom -cartridge roms/edtasm.rom
 
 # Start with no file (empty memory, enter monitor)
 emu09
@@ -198,12 +203,15 @@ Bye!
 
 EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 
-- **MC6821 PIA ×2** — Peripheral Interface Adapters with data direction registers, control registers, and IRQ generation. PIA0 handles keyboard scanning; PIA1 handles VDG mode and sound control.
+- **MC6821 PIA ×2** — Peripheral Interface Adapters with data direction registers, control registers, CA1/CB1/CA2/CB2 edge detection, IRQ generation, and CA2/CB2 output modes (manual, handshake, pulse). PIA0 handles keyboard scanning and joystick comparator; PIA1 handles VDG mode and DAC sound control.
 - **MC6883 SAM** — Synchronous Address Multiplexer with set/clear bit-pair registers for video mode, display offset, memory size, CPU rate, and all-RAM mode. Write-through to underlying RAM.
-- **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text and SG4 semigraphics in a dedicated 768×576 pixel window (256×192 native, 3× scaled). Falls back to ANSI terminal rendering when SDL2 is unavailable.
+- **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text, SG4 semigraphics, and all 8 graphics modes (CG1-CG6, RG1-RG6) in a dedicated 768×576 pixel window (256×192 native, 3× scaled). Falls back to ANSI terminal rendering when SDL2 is unavailable.
 - **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), and SHIFT are supported.
-- **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM).
-- **CPU Interrupts** — PIA0 generates IRQ; PIA1 generates FIRQ (vsync). CWAI and SYNC are fully supported with proper register save behavior.
+- **Joystick** — Right joystick emulated via mouse position over the SDL window (0–63 range). Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
+- **Sound** — 6-bit DAC via PIA1 Port A at 44.1kHz sample rate with SDL2 audio output.
+- **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. BASIC auto-detects cartridges by checking for a `JMP` instruction (`$7E`) at `$C000` and jumps to the cartridge entry point on boot. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges). Disk Extended BASIC loads but requires FDC hardware emulation (not yet implemented) to function.
+- **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM). Cartridge ROM overrides the mirror at `$C000`.
+- **CPU Interrupts** — PIA0 generates IRQ (vsync at 60Hz); PIA1 generates FIRQ. CWAI and SYNC are fully supported with proper register save behavior.
 
 ## File Formats
 
@@ -239,6 +247,7 @@ src/
     ├── sam.h / .c    MC6883 SAM address multiplexer
     ├── vdg.h / .c    MC6847 VDG with ANSI terminal rendering (fallback)
     ├── sdl_display.h/.c  SDL2 display backend (optional, auto-detected)
+    ├── sound.h / .c  SDL2 audio output (6-bit DAC, 44.1kHz)
     └── keyboard.h/.c CoCo keyboard matrix
 
 test/
@@ -252,6 +261,13 @@ test/
 ```
 
 The memory bus uses a modular device registration system. Devices register an address range and read/write callbacks via `bus_register_device()`. In CoCo mode, the PIA, SAM, and VDG devices are registered; in standalone mode, a simple UART is used instead.
+
+## Known Limitations
+
+- **No floppy disk controller** — Disk Extended BASIC's ROM can be loaded as a cartridge, but disk commands will not work because the WD1793 FDC hardware (`$FF40-$FF4B`) is not emulated.
+- **No cassette I/O** — `CLOAD`/`CSAVE` commands are not functional.
+- **Left joystick** — Only the right joystick is mapped (to mouse position). Left joystick stays at center.
+- **Semigraphics modes** — Only SG4 is implemented. SG6/SG8/SG12/SG24 require the VDG EXT pin, which is not wired on stock CoCo 1/2 hardware.
 
 ## License
 

@@ -7,12 +7,19 @@
 #endif
 
 /* ---- ROM mirror: $C000-$FEFF mirrors $8000-$BEFF ---- */
+/* When a cartridge is present, $C000+ reads from cartridge ROM instead */
 
 static uint8_t rom_mirror_read(void *ctx, uint16_t addr) {
-    bus_t *bus = (bus_t *)ctx;
-    /* Mirror $C000-$FEFF → $8000-$BEFF */
+    coco_t *coco = (coco_t *)ctx;
+    /* Cartridge ROM overrides the mirror at $C000+ */
+    if (coco->cart_present && addr >= 0xC000) {
+        uint16_t offset = addr - 0xC000;
+        if (offset < coco->cart_rom_size)
+            return coco->cart_rom[offset];
+    }
+    /* Normal mirror: $C000-$FEFF → $8000-$BEFF */
     uint16_t mirrored = (uint16_t)(addr - 0x4000);
-    return bus->ram[mirrored];
+    return coco->bus->ram[mirrored];
 }
 
 static void rom_mirror_write(void *ctx, uint16_t addr, uint8_t val) {
@@ -24,12 +31,17 @@ static void rom_mirror_write(void *ctx, uint16_t addr, uint8_t val) {
 
 static uint8_t pia0_read_port_a(void *ctx) {
     coco_t *coco = (coco_t *)ctx;
-    /* Use ORB directly as column select — on real CoCo, PIA0 DDRB=0 but
-     * the keyboard scan writes patterns to ORB and reads them back via
-     * Port B (which returns ORB per MC6821 spec). PB selects columns,
-     * PA returns row data. */
     uint8_t col_select = coco->pia0.orb;
-    return keyboard_read(&coco->keyboard, col_select);
+    uint8_t kb = keyboard_read(&coco->keyboard, col_select);
+
+    /* Bit 7: joystick comparator result.
+     * DAC value (PIA1 PA bits 7-2) is compared against selected joystick axis.
+     * Returns 0 if DAC < joystick position, 1 if DAC >= joystick position. */
+    uint8_t dac = (coco->pia1.ora >> 2) & 0x3F;
+    uint8_t joy_val = coco->joy_axis[coco->joy_mux];
+    uint8_t comparator = (dac >= joy_val) ? 0x80 : 0x00;
+
+    return (kb & 0x7F) | comparator;
 }
 
 static uint8_t pia0_read_port_b(void *ctx) {
@@ -104,6 +116,20 @@ static void pia1_irq_handler(void *ctx, bool active) {
     cpu_set_firq(coco->cpu, active);
 }
 
+/* ---- CA2/CB2 callbacks (joystick mux) ---- */
+
+static void pia0_ca2_handler(void *ctx, bool state) {
+    coco_t *coco = (coco_t *)ctx;
+    /* CA2 = bit 0 of joystick axis mux select */
+    coco->joy_mux = (coco->joy_mux & 0x02) | (state ? 1 : 0);
+}
+
+static void pia0_cb2_handler(void *ctx, bool state) {
+    coco_t *coco = (coco_t *)ctx;
+    /* CB2 = bit 1 of joystick axis mux select */
+    coco->joy_mux = (coco->joy_mux & 0x01) | (state ? 2 : 0);
+}
+
 /* ---- CoCo machine ---- */
 
 void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
@@ -113,6 +139,18 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->vdg_enabled = true;
     coco->refresh_pending = false;
     coco->vdg_latched_mode = 0;
+
+    /* Joystick: default to center position */
+    coco->joy_axis[0] = 31; /* Right X */
+    coco->joy_axis[1] = 31; /* Right Y */
+    coco->joy_axis[2] = 31; /* Left X */
+    coco->joy_axis[3] = 31; /* Left Y */
+    coco->joy_mux = 0;
+
+    /* Cartridge: none loaded */
+    coco->cart_rom = NULL;
+    coco->cart_rom_size = 0;
+    coco->cart_present = false;
 
     /* CoCo 1/2: 32K RAM with address folding below $8000 */
     bus->ram_size = 0x8000;  /* 32K */
@@ -124,10 +162,14 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     vdg_init(&coco->vdg);
     keyboard_init(&coco->keyboard);
 
-    /* Wire PIA0 to keyboard */
+    /* Wire PIA0 to keyboard + joystick */
     pia_set_port_handlers(&coco->pia0, coco,
                           pia0_read_port_a, pia0_write_port_a,
                           pia0_read_port_b, pia0_write_port_b);
+
+    /* Wire PIA0 CA2/CB2 to joystick axis mux */
+    pia_set_cx2_callbacks(&coco->pia0, coco,
+                          pia0_ca2_handler, pia0_cb2_handler);
 
     /* Wire PIA1 to VDG mode / sound */
     pia_set_port_handlers(&coco->pia1, coco,
@@ -138,14 +180,14 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     pia_set_irq_callback(&coco->pia0, coco, pia0_irq_handler);
     pia_set_irq_callback(&coco->pia1, coco, pia1_irq_handler);
 
-    /* ROM mirror: $C000-$FEFF mirrors $8000-$BEFF
+    /* ROM mirror: $C000-$FEFF mirrors $8000-$BEFF (or cartridge ROM)
        (registered last so PIA/SAM devices match first) */
     bus_register_device(bus, 0xC000, 0xFEFF,
-                        bus, rom_mirror_read, rom_mirror_write);
+                        coco, rom_mirror_read, rom_mirror_write);
 
     /* Vector area: $FFE0-$FFFF mirrors $BFE0-$BFFF */
     bus_register_device(bus, 0xFFE0, 0xFFFF,
-                        bus, rom_mirror_read, rom_mirror_write);
+                        coco, rom_mirror_read, rom_mirror_write);
 
 #ifdef EMU09_SDL
     coco->sdl_display = sdl_display_init();
@@ -191,6 +233,12 @@ void coco_tick(coco_t *coco) {
             while ((key = sdl_display_poll(coco->sdl_display, &key_down, &quit)) != 0 || quit) {
                 if (quit) { coco->sdl_quit = true; break; }
                 if (key) keyboard_key_event(&coco->keyboard, key, key_down);
+            }
+            /* Map mouse position to right joystick */
+            uint8_t mx, my;
+            if (sdl_display_get_mouse_joy(coco->sdl_display, &mx, &my)) {
+                coco->joy_axis[0] = mx;  /* Right X */
+                coco->joy_axis[1] = my;  /* Right Y */
             }
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
                                 vdg_mode);
@@ -273,4 +321,45 @@ bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr) {
 
     free(data);
     return ok;
+}
+
+bool coco_load_cartridge(coco_t *coco, const char *filename) {
+    FILE *f = fopen(filename, "rb");
+    if (!f) {
+        fprintf(stderr, "Error: cannot open cartridge file '%s'\n", filename);
+        return false;
+    }
+
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+
+    /* Cartridge ROM: 8K or 16K max ($C000-$FEFF) */
+    if (size <= 0 || size > 0x3F00) {
+        fprintf(stderr, "Error: cartridge '%s' invalid size (%ld bytes, max 16128)\n",
+                filename, size);
+        fclose(f);
+        return false;
+    }
+
+    free(coco->cart_rom); /* free any previous cartridge */
+    coco->cart_rom = (uint8_t *)malloc((size_t)size);
+    if (!coco->cart_rom) {
+        fclose(f);
+        return false;
+    }
+
+    if (fread(coco->cart_rom, 1, (size_t)size, f) != (size_t)size) {
+        fprintf(stderr, "Error: failed to read cartridge file '%s'\n", filename);
+        free(coco->cart_rom);
+        coco->cart_rom = NULL;
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+
+    coco->cart_rom_size = (size_t)size;
+    coco->cart_present = true;
+    printf("Cartridge loaded: '%s' at $C000 (%ld bytes)\n", filename, size);
+    return true;
 }

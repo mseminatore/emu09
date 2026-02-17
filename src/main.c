@@ -21,6 +21,7 @@ static void usage(const char *prog) {
     fprintf(stderr, "  -basic FILE    Load Color BASIC ROM at $A000\n");
     fprintf(stderr, "  -extbasic FILE Load Extended BASIC ROM at $8000\n");
     fprintf(stderr, "  -rom FILE ADDR Load ROM file at address (hex)\n");
+    fprintf(stderr, "  -cartridge FILE Load cartridge ROM at $C000\n");
     fprintf(stderr, "  -monitor        Start in monitor (default: auto-run)\n");
     fprintf(stderr, "  -h              Show this help\n");
 }
@@ -44,6 +45,7 @@ int main(int argc, char *argv[]) {
     const char *extbasic_rom = NULL;
     const char *rom_file = NULL;
     uint16_t rom_addr = 0;
+    const char *cartridge_rom = NULL;
 
     /* First pass: parse args */
     for (int i = 1; i < argc; i++) {
@@ -66,6 +68,9 @@ int main(int argc, char *argv[]) {
         } else if (strcmp(argv[i], "-rom") == 0 && i + 2 < argc) {
             rom_file = argv[++i];
             rom_addr = (uint16_t)strtoul(argv[++i], NULL, 16);
+        } else if (strcmp(argv[i], "-cartridge") == 0 && i + 1 < argc) {
+            cartridge_rom = argv[++i];
+            coco_mode = true;
         } else if (strcmp(argv[i], "-monitor") == 0) {
             start_in_monitor = true;
         } else if (strcmp(argv[i], "-h") == 0) {
@@ -90,6 +95,8 @@ int main(int argc, char *argv[]) {
             coco_load_rom_file(&coco, extbasic_rom, 0x8000);
         if (rom_file)
             coco_load_rom_file(&coco, rom_file, rom_addr);
+        if (cartridge_rom)
+            coco_load_cartridge(&coco, cartridge_rom);
 
         /* Reset CPU after ROMs are loaded so vectors are valid */
         cpu_reset(&cpu);
@@ -142,6 +149,7 @@ int main(int argc, char *argv[]) {
     if (coco_mode && coco.sound)
         sound_shutdown(coco.sound);
 #endif
+    free(coco.cart_rom);
 
     return 0;
 }

@@ -31,8 +31,17 @@ typedef struct {
     uint64_t   last_frame_cycles;  /* cycle count at last frame */
     uint32_t   last_frame_ticks;   /* SDL ticks at last frame (for throttling) */
     bool       vdg_enabled;        /* whether to render VDG output */
-    bool       refresh_pending;    /* display refresh deferred until after FIRQ */
+    bool       refresh_pending;    /* display refresh deferred until after IRQ */
     uint8_t    vdg_latched_mode;   /* VDG mode latched from PIA1 PB writes */
+
+    /* Joystick: 4 axes (0-63), selected by PIA0 CA2/CB2 mux */
+    uint8_t    joy_axis[4];        /* [0]=RX, [1]=RY, [2]=LX, [3]=LY */
+    uint8_t    joy_mux;            /* current axis select (0-3) */
+
+    /* Cartridge ROM */
+    uint8_t   *cart_rom;           /* cartridge ROM data (NULL if none) */
+    size_t     cart_rom_size;      /* cartridge ROM size in bytes */
+    bool       cart_present;       /* cartridge inserted */
 
 #ifdef EMU09_SDL
     sdl_display_t *sdl_display;    /* SDL2 display window */
@@ -47,5 +56,8 @@ void coco_tick(coco_t *coco);  /* call periodically to handle frame timing */
 
 /* Load ROM file into bus with write-protection */
 bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr);
+
+/* Load cartridge ROM at $C000 */
+bool coco_load_cartridge(coco_t *coco, const char *filename);
 
 #endif /* COCO_H */

@@ -203,6 +203,8 @@ struct sdl_display {
     SDL_Renderer *renderer;
     SDL_Texture  *texture;
     uint32_t      pixels[COCO_SCREEN_W * COCO_SCREEN_H];
+    int           mouse_x, mouse_y;  /* last mouse position in window coords */
+    bool          mouse_in_window;
 };
 
 sdl_display_t *sdl_display_init(void) {
@@ -450,6 +452,15 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
         case SDL_QUIT:
             *quit = true;
             return 0;
+        case SDL_MOUSEMOTION:
+            disp->mouse_x = ev.motion.x;
+            disp->mouse_y = ev.motion.y;
+            disp->mouse_in_window = true;
+            break;
+        case SDL_WINDOWEVENT:
+            if (ev.window.event == SDL_WINDOWEVENT_LEAVE)
+                disp->mouse_in_window = false;
+            break;
         case SDL_KEYDOWN:
         case SDL_KEYUP:
             *key_down = (ev.type == SDL_KEYDOWN);
@@ -508,6 +519,19 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
         }
     }
     return 0;
+}
+
+bool sdl_display_get_mouse_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y) {
+    if (!disp || !disp->mouse_in_window) return false;
+    int win_w = COCO_SCREEN_W * COCO_SCALE;
+    int win_h = COCO_SCREEN_H * COCO_SCALE;
+    int mx = disp->mouse_x;
+    int my = disp->mouse_y;
+    if (mx < 0) mx = 0; if (mx >= win_w) mx = win_w - 1;
+    if (my < 0) my = 0; if (my >= win_h) my = win_h - 1;
+    *x = (uint8_t)(mx * 63 / (win_w - 1));
+    *y = (uint8_t)(my * 63 / (win_h - 1));
+    return true;
 }
 
 #endif /* EMU09_SDL */
