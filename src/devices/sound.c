@@ -14,6 +14,7 @@ struct sound {
     uint64_t last_cycle;       /* CPU cycle of last flush */
     uint64_t cycle_accum;      /* fractional cycle accumulator */
     int16_t  current_sample;   /* current DAC output level */
+    int16_t  last_played;      /* last sample sent to speaker (for hold on underrun) */
 };
 
 /* CPU cycles per audio sample: 895000 / 44100 ≈ 20.29 */
@@ -27,11 +28,15 @@ static void audio_callback(void *userdata, Uint8 *stream, int len) {
 
     for (int i = 0; i < samples; i++) {
         if (snd->count > 0) {
-            out[i] = snd->buffer[snd->read_pos];
+            snd->last_played = snd->buffer[snd->read_pos];
+            out[i] = snd->last_played;
             snd->read_pos = (snd->read_pos + 1) % SOUND_BUFFER_SIZE;
             snd->count--;
         } else {
-            out[i] = 0; /* silence when buffer empty */
+            /* Hold last sample to avoid pop from abrupt transition to 0.
+             * This happens when the main loop stalls (e.g. title bar click
+             * on Windows enters a modal loop, blocking sample generation). */
+            out[i] = snd->last_played;
         }
     }
 }
