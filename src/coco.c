@@ -90,7 +90,7 @@ static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
     {
         coco_t *coco = (coco_t *)ctx;
         uint8_t dac6 = (data >> 2) & 0x3F;
-        sound_update_dac(coco->sound, dac6);
+        sound_update_dac(coco->sound, dac6, coco->cpu->cycles);
     }
 #else
     (void)ctx;

@@ -20,8 +20,10 @@ typedef struct sound sound_t;
 /* Initialize SDL audio and return sound context (NULL if unavailable) */
 sound_t *sound_init(void);
 
-/* Update the current DAC level (0-63), call on every PIA write */
-void sound_update_dac(sound_t *snd, uint8_t dac6);
+/* Update the current DAC level (0-63), call on every PIA write.
+ * cpu_cycles is needed to flush pending samples at the old level
+ * before switching — this captures waveforms sample-accurately. */
+void sound_update_dac(sound_t *snd, uint8_t dac6, uint64_t cpu_cycles);
 
 /* Generate audio samples for elapsed CPU cycles, call from coco_tick */
 void sound_flush(sound_t *snd, uint64_t cpu_cycles);

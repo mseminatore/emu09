@@ -69,8 +69,11 @@ sound_t *sound_init(void) {
     return snd;
 }
 
-void sound_update_dac(sound_t *snd, uint8_t dac6) {
+void sound_update_dac(sound_t *snd, uint8_t dac6, uint64_t cpu_cycles) {
     if (!snd) return;
+    /* Flush pending samples at the OLD level up to this cycle, so the
+     * transition is captured at the right moment in the audio stream. */
+    sound_flush(snd, cpu_cycles);
     /* Filter joystick DAC noise: the SOUND command alternates between two
      * values (square wave), so each write matches either the previous or
      * the one before that. Joystick binary search writes a monotonic sweep
@@ -132,8 +135,8 @@ void sound_shutdown(sound_t *snd) {
 /* Stubs when SDL is not available */
 struct sound { int dummy; };
 sound_t *sound_init(void) { return NULL; }
-void sound_update_dac(sound_t *snd, uint8_t dac6) {
-    (void)snd; (void)dac6;
+void sound_update_dac(sound_t *snd, uint8_t dac6, uint64_t cpu_cycles) {
+    (void)snd; (void)dac6; (void)cpu_cycles;
 }
 void sound_flush(sound_t *snd, uint64_t cpu_cycles) {
     (void)snd; (void)cpu_cycles;
