@@ -1,7 +1,9 @@
 # Project files
 build/
 *.rom
+*.bin
 roms/
+*.dsk
 
 # Prerequisites
 *.d
