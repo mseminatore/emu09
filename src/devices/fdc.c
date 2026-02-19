@@ -120,6 +120,7 @@ static void fdc_cmd_force_interrupt(fdc_t *fdc, uint8_t cmd) {
     fdc->buf_len = 0;
     fdc->formatting = false;
     fdc->drq_pending = false;
+    fdc->completion_delay = 0;
     if (cmd & 0x08) /* Immediate interrupt */
         fdc_set_intrq(fdc, true);
 }
@@ -130,6 +131,7 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
     fdc_set_intrq(fdc, false);
     fdc->formatting = false;
     fdc->drq_pending = false;
+    fdc->completion_delay = 0;
 
     uint8_t type = cmd & 0xF0;
 
@@ -202,11 +204,13 @@ static uint8_t fdc_device_read(void *ctx, uint16_t addr) {
                 fdc_set_drq(fdc, false);
                 fdc->drq_pending = true;
             } else {
-                /* Transfer complete */
+                /* Transfer complete — defer INTRQ so the CPU can execute
+                 * the STB ,X+ that stores this last byte before NMI fires.
+                 * DRQ stays high to keep CPU running; completion_delay
+                 * counts down in fdc_tick and fires INTRQ after 2 steps. */
                 fdc->buf_len = 0;
                 fdc->status &= ~FDC_STAT_BUSY;
-                fdc_set_drq(fdc, false);
-                fdc_set_intrq(fdc, true);
+                fdc->completion_delay = 2;
             }
             return val;
         }
@@ -320,6 +324,7 @@ void fdc_reset(fdc_t *fdc) {
     fdc->writing = false;
     fdc->formatting = false;
     fdc->drq_pending = false;
+    fdc->completion_delay = 0;
     fdc->step_dir = 1;
 }
 
@@ -374,5 +379,15 @@ void fdc_tick(fdc_t *fdc) {
     if (fdc->drq_pending) {
         fdc->drq_pending = false;
         fdc_set_drq(fdc, true);
+    }
+
+    /* Deferred Read Sector completion: wait for the CPU to execute
+     * STB ,X+ (stores last byte) before firing INTRQ → NMI. */
+    if (fdc->completion_delay > 0) {
+        fdc->completion_delay--;
+        if (fdc->completion_delay == 0) {
+            fdc_set_drq(fdc, false);
+            fdc_set_intrq(fdc, true);
+        }
     }
 }

@@ -92,6 +92,12 @@ typedef struct {
 
     /* Deferred DRQ re-assertion (needs one CPU step between clear/set) */
     bool     drq_pending;
+
+    /* Deferred INTRQ after Read Sector completion.
+     * On real hardware, INTRQ releases HALT and NMI fires after the CPU
+     * executes a few more instructions (including STB ,X+ to store the
+     * last byte).  We delay INTRQ by 2 CPU steps so the store executes. */
+    int      completion_delay;
 } fdc_t;
 
 /* Initialize FDC and register on bus at $FF40-$FF4F */

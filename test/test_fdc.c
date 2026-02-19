@@ -126,6 +126,9 @@ void test_fdc_main(void) {
     for (int i = 0; i < 254; i++)
         (void)bus_read8(&bus, 0xFF4B);
     TESTEX("DRQ cleared after full sector read", !test_drq_active);
+    /* INTRQ is deferred by 2 fdc_tick calls to let the CPU store the last byte */
+    fdc_tick(&fdc);
+    fdc_tick(&fdc);
     TESTEX("INTRQ fired after sector read complete", test_intrq_fired);
 
     COMMENT("Read sector 3...");
