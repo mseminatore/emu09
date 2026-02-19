@@ -13,7 +13,7 @@
  */
 
 #define SOUND_SAMPLE_RATE  44100
-#define SOUND_BUFFER_SIZE  4096  /* ring buffer size in samples */
+#define SOUND_BUFFER_SIZE  8192  /* ring buffer size in samples */
 
 typedef struct sound sound_t;
 

@@ -14,8 +14,6 @@ struct sound {
     uint64_t last_cycle;       /* CPU cycle of last flush */
     uint64_t cycle_accum;      /* fractional cycle accumulator */
     int16_t  current_sample;   /* current DAC output level */
-    uint8_t  prev_dac;         /* previous DAC write */
-    uint8_t  prev_prev_dac;    /* DAC write before previous */
 };
 
 /* CPU cycles per audio sample: 895000 / 44100 ≈ 20.29 */
@@ -54,7 +52,7 @@ sound_t *sound_init(void) {
     want.freq = SOUND_SAMPLE_RATE;
     want.format = AUDIO_S16SYS;
     want.channels = 1;
-    want.samples = 512;
+    want.samples = 1024;  /* larger buffer reduces crackling during UI stalls */
     want.callback = audio_callback;
     want.userdata = snd;
 
@@ -74,16 +72,9 @@ void sound_update_dac(sound_t *snd, uint8_t dac6, uint64_t cpu_cycles) {
     /* Flush pending samples at the OLD level up to this cycle, so the
      * transition is captured at the right moment in the audio stream. */
     sound_flush(snd, cpu_cycles);
-    /* Filter joystick DAC noise: the SOUND command alternates between two
-     * values (square wave), so each write matches either the previous or
-     * the one before that. Joystick binary search writes a monotonic sweep
-     * of unique values that never repeat. Only update audio for repeating
-     * or alternating patterns. */
-    if (dac6 == snd->prev_dac || dac6 == snd->prev_prev_dac) {
-        snd->current_sample = (int16_t)(((int)dac6 - 32) * 512);
-    }
-    snd->prev_prev_dac = snd->prev_dac;
-    snd->prev_dac = dac6;
+    /* Update unconditionally — sample-accurate timing limits joystick
+     * polling noise to 1-2 samples per occurrence (inaudible). */
+    snd->current_sample = (int16_t)(((int)dac6 - 32) * 512);
 }
 
 void sound_flush(sound_t *snd, uint64_t cpu_cycles) {
