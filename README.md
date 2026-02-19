@@ -72,6 +72,7 @@ emu09 [options] [file]
 | `-extbasic FILE`    | Load Extended Color BASIC ROM at `$8000`        |
 | `-rom FILE ADDR`    | Load a ROM file at the specified address        |
 | `-cartridge FILE`   | Load cartridge ROM at `$C000` (implies `-coco`)  |
+| `-disk FILE`        | Mount a `.DSK` floppy disk image (implies `-coco`) |
 | `-monitor`          | Start in debug monitor (default: auto-run)      |
 | `-h`                | Show help                                      |
 
@@ -92,6 +93,10 @@ emu09 -coco -basic roms/bas11.rom -extbasic roms/extbas10.rom
 
 # Boot a cartridge ROM (e.g. EDTASM+)
 emu09 -basic roms/bas11.rom -cartridge roms/edtasm.rom
+
+# Boot Disk Extended BASIC with a floppy disk image
+emu09 -basic roms/bas11.rom -extbasic roms/extbas10.rom \
+      -cartridge roms/disk11.rom -disk mydisk.dsk
 
 # Start with no file (empty memory, enter monitor)
 emu09
@@ -196,6 +201,8 @@ Bye!
 | `$C000-$FEFF`   | ROM mirror (mirrors `$8000-$BEFF`)            |
 | `$FF00-$FF03`   | PIA0 — keyboard matrix, joystick              |
 | `$FF20-$FF23`   | PIA1 — sound, VDG mode, cassette              |
+| `$FF40`         | DSKREG — floppy disk control latch             |
+| `$FF48-$FF4B`   | WD1793 FDC — floppy disk controller registers  |
 | `$FFC0-$FFDF`   | SAM — address multiplexer, video mode         |
 | `$FFE0-$FFFF`   | Interrupt vectors (mirrored from ROM)         |
 
@@ -209,7 +216,8 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 - **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), and SHIFT are supported.
 - **Joystick** — Right joystick emulated via mouse position over the SDL window (0–63 range). Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
 - **Sound** — 6-bit DAC via PIA1 Port A at 44.1kHz sample rate with SDL2 audio output.
-- **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. BASIC auto-detects cartridges by checking for a `JMP` instruction (`$7E`) at `$C000` and jumps to the cartridge entry point on boot. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges). Disk Extended BASIC loads but requires FDC hardware emulation (not yet implemented) to function.
+- **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. BASIC auto-detects cartridges by checking for a `JMP` instruction (`$7E`) at `$C000` and jumps to the cartridge entry point on boot. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges).
+- **WD1793 Floppy Disk Controller** — Emulates the CoCo disk controller at `$FF40-$FF4B`. Supports Restore, Seek, Read Sector, Write Sector, and Force Interrupt commands. DRQ halts the CPU for data transfer (matching Disk BASIC's I/O model). INTRQ triggers NMI on command completion. Backed by `.DSK` files in JVC format (raw sectors, 35 tracks × 18 sectors × 256 bytes). Use with Disk Extended BASIC ROM as a cartridge. Create/manage `.DSK` files with [dsktools](https://github.com/mseminatore/dsktools).
 - **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM). Cartridge ROM overrides the mirror at `$C000`.
 - **CPU Interrupts** — PIA0 generates IRQ (vsync at 60Hz); PIA1 generates FIRQ. CWAI and SYNC are fully supported with proper register save behavior.
 
@@ -248,7 +256,8 @@ src/
     ├── vdg.h / .c    MC6847 VDG with ANSI terminal rendering (fallback)
     ├── sdl_display.h/.c  SDL2 display backend (optional, auto-detected)
     ├── sound.h / .c  SDL2 audio output (6-bit DAC, 44.1kHz)
-    └── keyboard.h/.c CoCo keyboard matrix
+    ├── keyboard.h/.c CoCo keyboard matrix
+    └── fdc.h / .c    WD1793 floppy disk controller + DSKREG latch
 
 test/
 ├── testy/            Test framework (vendored from github.com/mseminatore/testy)
@@ -257,14 +266,14 @@ test/
 ├── test_bus.c        Bus, device dispatch, and ROM tests
 ├── test_pia.c        PIA register and IRQ tests
 ├── test_sam.c        SAM bit-pair register tests
-└── test_loader.c     Loader format tests
+├── test_loader.c     Loader format tests
+└── test_fdc.c        FDC register, seek, and sector R/W tests
 ```
 
 The memory bus uses a modular device registration system. Devices register an address range and read/write callbacks via `bus_register_device()`. In CoCo mode, the PIA, SAM, and VDG devices are registered; in standalone mode, a simple UART is used instead.
 
 ## Known Limitations
 
-- **No floppy disk controller** — Disk Extended BASIC's ROM can be loaded as a cartridge, but disk commands will not work because the WD1793 FDC hardware (`$FF40-$FF4B`) is not emulated.
 - **No cassette I/O** — `CLOAD`/`CSAVE` commands are not functional.
 - **Left joystick** — Only the right joystick is mapped (to mouse position). Left joystick stays at center.
 - **Semigraphics modes** — Only SG4 is implemented. SG6/SG8/SG12/SG24 require the VDG EXT pin, which is not wired on stock CoCo 1/2 hardware.

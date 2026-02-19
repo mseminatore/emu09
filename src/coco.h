@@ -7,6 +7,7 @@
 #include "devices/sam.h"
 #include "devices/vdg.h"
 #include "devices/keyboard.h"
+#include "devices/fdc.h"
 
 #ifdef EMU09_SDL
 #include "devices/sdl_display.h"
@@ -43,6 +44,9 @@ typedef struct {
     size_t     cart_rom_size;      /* cartridge ROM size in bytes */
     bool       cart_present;       /* cartridge inserted */
 
+    /* Floppy disk controller */
+    fdc_t      fdc;                /* WD1793 FDC + DSKREG */
+
 #ifdef EMU09_SDL
     sdl_display_t *sdl_display;    /* SDL2 display window */
     sound_t       *sound;          /* SDL2 audio output */
@@ -59,5 +63,8 @@ bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr);
 
 /* Load cartridge ROM at $C000 */
 bool coco_load_cartridge(coco_t *coco, const char *filename);
+
+/* Mount a .DSK disk image in drive 0 */
+bool coco_mount_disk(coco_t *coco, const char *filename);
 
 #endif /* COCO_H */

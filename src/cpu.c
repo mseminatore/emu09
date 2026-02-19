@@ -494,6 +494,10 @@ void cpu_trigger_nmi(cpu_t *cpu) {
     }
 }
 
+void cpu_set_halt(cpu_t *cpu, bool active) {
+    cpu->halted = active;
+}
+
 static int handle_interrupts(cpu_t *cpu) {
     /* NMI — highest priority, edge-triggered */
     if (cpu->nmi_pending) {

@@ -155,6 +155,8 @@ static void cmd_memory(monitor_t *mon, const char *args) {
 
 static void cmd_step(monitor_t *mon) {
     int cyc = cpu_step(mon->cpu);
+    if (mon->coco)
+        fdc_tick(&((coco_t *)mon->coco)->fdc);
     char buf[64];
     disasm_instruction(mon->bus, mon->cpu->pc, buf, sizeof(buf));
     printf("[%d cycles] %04X: %s\n", cyc, mon->cpu->pc, buf);
@@ -196,6 +198,10 @@ static void cmd_go(monitor_t *mon, const char *args) {
         cpu_step(mon->cpu);
         step_count++;
 
+        /* FDC needs per-step DRQ re-assertion for HALT-driven transfers */
+        if (mon->coco)
+            fdc_tick(&((coco_t *)mon->coco)->fdc);
+
         /* Only check coco_tick every 256 steps to reduce overhead */
         if (mon->coco && (step_count & 0xFF) == 0) {
             coco_tick((coco_t *)mon->coco);
@@ -205,10 +211,6 @@ static void cmd_go(monitor_t *mon, const char *args) {
                 break;
             }
 #endif
-        }
-        if (mon->cpu->halted) {
-            printf("CPU halted at $%04X\n", mon->cpu->pc);
-            break;
         }
     }
 

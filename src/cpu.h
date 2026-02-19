@@ -77,4 +77,7 @@ void cpu_set_irq(cpu_t *cpu, bool active);
 void cpu_set_firq(cpu_t *cpu, bool active);
 void cpu_trigger_nmi(cpu_t *cpu);
 
+/* HALT line (active halts CPU until cleared — used by FDC DRQ) */
+void cpu_set_halt(cpu_t *cpu, bool active);
+
 #endif /* CPU_H */

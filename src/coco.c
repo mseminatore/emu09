@@ -11,6 +11,10 @@
 
 static uint8_t rom_mirror_read(void *ctx, uint16_t addr) {
     coco_t *coco = (coco_t *)ctx;
+    /* SAM all-RAM mode: bypass ROM/cartridge, read directly from RAM */
+    if (sam_get_all_ram(&coco->sam)) {
+        return coco->bus->ram[addr];
+    }
     /* Cartridge ROM overrides the mirror at $C000+ */
     if (coco->cart_present && addr >= 0xC000) {
         uint16_t offset = addr - 0xC000;
@@ -23,8 +27,13 @@ static uint8_t rom_mirror_read(void *ctx, uint16_t addr) {
 }
 
 static void rom_mirror_write(void *ctx, uint16_t addr, uint8_t val) {
-    (void)ctx; (void)addr; (void)val;
-    /* ROM area — writes ignored */
+    coco_t *coco = (coco_t *)ctx;
+    /* SAM all-RAM mode: allow writes to RAM underlying ROM space */
+    if (sam_get_all_ram(&coco->sam)) {
+        coco->bus->ram[addr] = val;
+        return;
+    }
+    /* Otherwise writes are silently ignored (ROM protection) */
 }
 
 /* ---- PIA0 port callbacks (keyboard) ---- */
@@ -130,6 +139,28 @@ static void pia0_cb2_handler(void *ctx, bool state) {
     coco->joy_mux = (coco->joy_mux & 0x01) | (state ? 2 : 0);
 }
 
+/* ---- FDC callbacks (INTRQ→NMI, DRQ→HALT) ---- */
+
+static void fdc_intrq_handler(void *ctx, bool active) {
+    coco_t *coco = (coco_t *)ctx;
+    /* INTRQ triggers NMI only when NMI enable (DSKREG bit 5) is set.
+     * INTRQ also releases HALT — on CoCo hardware the INTRQ signal
+     * resets the HALT flip-flop so the CPU can process the NMI. */
+    if (active && (coco->fdc.dskreg & DSKREG_NMI_ENABLE)) {
+        cpu_set_halt(coco->cpu, false);
+        cpu_trigger_nmi(coco->cpu);
+    }
+}
+
+static void fdc_drq_handler(void *ctx, bool active) {
+    coco_t *coco = (coco_t *)ctx;
+    /* On the CoCo, HALT = !DRQ && HALT_ENABLE.
+     * DRQ high = data ready = CPU runs.
+     * DRQ low = waiting for data = CPU halted. */
+    bool halt = !active && (coco->fdc.dskreg & DSKREG_HALT_ENABLE);
+    cpu_set_halt(coco->cpu, halt);
+}
+
 /* ---- CoCo machine ---- */
 
 void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
@@ -180,8 +211,13 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     pia_set_irq_callback(&coco->pia0, coco, pia0_irq_handler);
     pia_set_irq_callback(&coco->pia1, coco, pia1_irq_handler);
 
+    /* Floppy disk controller (WD1793 + DSKREG at $FF40-$FF4F)
+       Must be registered BEFORE the ROM mirror so FDC gets priority */
+    fdc_init(&coco->fdc, bus);
+    fdc_set_callbacks(&coco->fdc, coco, fdc_intrq_handler, fdc_drq_handler);
+
     /* ROM mirror: $C000-$FEFF mirrors $8000-$BEFF (or cartridge ROM)
-       (registered last so PIA/SAM devices match first) */
+       Registered after I/O devices so they match first */
     bus_register_device(bus, 0xC000, 0xFEFF,
                         coco, rom_mirror_read, rom_mirror_write);
 
@@ -204,6 +240,7 @@ void coco_reset(coco_t *coco) {
     sam_reset(&coco->sam);
     vdg_init(&coco->vdg);
     keyboard_init(&coco->keyboard);
+    fdc_reset(&coco->fdc);
     coco->last_frame_cycles = 0;
 }
 
@@ -362,4 +399,8 @@ bool coco_load_cartridge(coco_t *coco, const char *filename) {
     coco->cart_present = true;
     printf("Cartridge loaded: '%s' at $C000 (%ld bytes)\n", filename, size);
     return true;
+}
+
+bool coco_mount_disk(coco_t *coco, const char *filename) {
+    return fdc_mount_disk(&coco->fdc, filename);
 }

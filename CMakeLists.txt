@@ -20,6 +20,7 @@ set(EMU09_CORE_SOURCES
     src/devices/sam.c
     src/devices/vdg.c
     src/devices/keyboard.c
+    src/devices/fdc.c
 )
 
 if(SDL2_FOUND)
@@ -62,6 +63,7 @@ add_executable(emu09_tests
     test/test_pia.c
     test/test_sam.c
     test/test_loader.c
+    test/test_fdc.c
     ${EMU09_CORE_SOURCES}
 )
 
