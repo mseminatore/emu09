@@ -516,7 +516,20 @@ static bool trap_cswon(coco_t *coco) {
 }
 
 bool coco_cassette_trap(coco_t *coco) {
-    if (!coco->cassette.fp) return false;
+    if (!coco->cassette.fp) {
+        /* Warn once if cassette ROM routine is reached without a tape mounted */
+        static bool warned = false;
+        if (!warned) {
+            uint16_t pc = coco->cpu->pc;
+            if (pc == CAS_BLKIN_ADDR || pc == CAS_BLKOUT_ADDR ||
+                pc == CAS_CSRDON_ADDR || pc == CAS_CSWON_ADDR) {
+                fprintf(stderr, "Warning: cassette routine called with no "
+                        ".CAS file mounted (use -cas FILE)\n");
+                warned = true;
+            }
+        }
+        return false;
+    }
     if (sam_get_all_ram(&coco->sam)) return false;
 
     switch (coco->cpu->pc) {
