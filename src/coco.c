@@ -496,6 +496,8 @@ static bool trap_blkout(coco_t *coco) {
 
     cassette_write_block(&coco->cassette, type, length, data);
 
+    /* Advance X past data written (CSAVE loop stores X back to <$7E>) */
+    cpu->x = buf + length;
     cpu->cc |= (CC_I | CC_F);
     cas_simulate_rts(cpu, bus);
     return true;
