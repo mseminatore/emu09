@@ -216,6 +216,9 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     fdc_init(&coco->fdc, bus);
     fdc_set_callbacks(&coco->fdc, coco, fdc_intrq_handler, fdc_drq_handler);
 
+    /* Cassette (ROM-trapped .CAS file I/O) */
+    cassette_init(&coco->cassette);
+
     /* ROM mirror: $C000-$FEFF mirrors $8000-$BEFF (or cartridge ROM)
        Registered after I/O devices so they match first */
     bus_register_device(bus, 0xC000, 0xFEFF,
@@ -403,4 +406,108 @@ bool coco_load_cartridge(coco_t *coco, const char *filename) {
 
 bool coco_mount_disk(coco_t *coco, const char *filename) {
     return fdc_mount_disk(&coco->fdc, filename);
+}
+
+bool coco_mount_cassette(coco_t *coco, const char *filename) {
+    return cassette_mount(&coco->cassette, filename);
+}
+
+/* ---- Cassette ROM trapping ---- */
+
+/* Color BASIC 1.1 ROM entry points for cassette I/O */
+#define CAS_BLKIN_ADDR   0xA70B  /* Read one block from cassette */
+#define CAS_BLKOUT_ADDR  0xA7F4  /* Write one block to cassette */
+#define CAS_CSRDON_ADDR  0xA77C  /* Motor on + leader detection */
+
+/* Simulate RTS: pop return address from S stack */
+static void cas_simulate_rts(cpu_t *cpu, bus_t *bus) {
+    uint16_t ret = bus_read16(bus, cpu->s);
+    cpu->s += 2;
+    cpu->pc = ret;
+}
+
+/* BLKIN trap: read a block from .CAS and fill BASIC's variables.
+ * DP+$7C = block type, DP+$7D = length, [DP+$7E] = buffer,
+ * DP+$80 = checksum, DP+$81 = error (0=OK, 1=CRC, 2=data).
+ * Returns with A = error code, X = buffer + length. */
+static bool trap_blkin(coco_t *coco) {
+    cpu_t *cpu = coco->cpu;
+    bus_t *bus = coco->bus;
+    uint16_t dp = (uint16_t)cpu->dp << 8;
+
+    uint8_t type, length;
+    uint8_t data[256];
+
+    if (!cassette_read_block(&coco->cassette, &type, &length, data)) {
+        /* EOF or read error */
+        bus_write8(bus, dp | 0x7C, 0xFF);
+        bus_write8(bus, dp | 0x7D, 0);
+        bus_write8(bus, dp | 0x81, 1);
+        cpu->a = 1;
+        cpu->cc |= (CC_I | CC_F);
+        cas_simulate_rts(cpu, bus);
+        return true;
+    }
+
+    uint16_t buf = bus_read16(bus, dp | 0x7E);
+
+    bus_write8(bus, dp | 0x7C, type);
+    bus_write8(bus, dp | 0x7D, length);
+
+    for (int i = 0; i < length; i++)
+        bus_write8(bus, (uint16_t)(buf + i), data[i]);
+
+    uint8_t checksum = type + length;
+    for (int i = 0; i < length; i++)
+        checksum += data[i];
+    bus_write8(bus, dp | 0x80, checksum);
+    bus_write8(bus, dp | 0x81, 0);
+
+    cpu->a = 0;
+    cpu->x = buf + length;
+    cpu->cc |= (CC_I | CC_F);
+
+    cas_simulate_rts(cpu, bus);
+    return true;
+}
+
+/* BLKOUT trap: read BASIC's variables and write a block to .CAS.
+ * DP+$7C = block type, DP+$7D = length, [DP+$7E] = data buffer. */
+static bool trap_blkout(coco_t *coco) {
+    cpu_t *cpu = coco->cpu;
+    bus_t *bus = coco->bus;
+    uint16_t dp = (uint16_t)cpu->dp << 8;
+
+    uint8_t type = bus_read8(bus, dp | 0x7C);
+    uint8_t length = bus_read8(bus, dp | 0x7D);
+    uint16_t buf = bus_read16(bus, dp | 0x7E);
+
+    uint8_t data[256];
+    for (int i = 0; i < length; i++)
+        data[i] = bus_read8(bus, (uint16_t)(buf + i));
+
+    cassette_write_block(&coco->cassette, type, length, data);
+
+    cpu->cc |= (CC_I | CC_F);
+    cas_simulate_rts(cpu, bus);
+    return true;
+}
+
+/* CSRDON trap: motor on + leader detection — just return immediately */
+static bool trap_csrdon(coco_t *coco) {
+    coco->cpu->cc |= (CC_I | CC_F);
+    cas_simulate_rts(coco->cpu, coco->bus);
+    return true;
+}
+
+bool coco_cassette_trap(coco_t *coco) {
+    if (!coco->cassette.fp) return false;
+    if (sam_get_all_ram(&coco->sam)) return false;
+
+    switch (coco->cpu->pc) {
+    case CAS_BLKIN_ADDR:   return trap_blkin(coco);
+    case CAS_BLKOUT_ADDR:  return trap_blkout(coco);
+    case CAS_CSRDON_ADDR:  return trap_csrdon(coco);
+    default: return false;
+    }
 }
