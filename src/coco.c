@@ -418,6 +418,7 @@ bool coco_mount_cassette(coco_t *coco, const char *filename) {
 #define CAS_BLKIN_ADDR   0xA70B  /* Read one block from cassette */
 #define CAS_BLKOUT_ADDR  0xA7F4  /* Write one block to cassette */
 #define CAS_CSRDON_ADDR  0xA77C  /* Motor on + leader detection */
+#define CAS_CSWON_ADDR   0xA7D8  /* Write leader bytes to cassette */
 
 /* Simulate RTS: pop return address from S stack */
 static void cas_simulate_rts(cpu_t *cpu, bus_t *bus) {
@@ -444,6 +445,9 @@ static bool trap_blkin(coco_t *coco) {
         bus_write8(bus, dp | 0x7D, 0);
         bus_write8(bus, dp | 0x81, 1);
         cpu->a = 1;
+        CC_CLR(cpu, CC_Z);
+        CC_CLR(cpu, CC_N);
+        CC_CLR(cpu, CC_V);
         cpu->cc |= (CC_I | CC_F);
         cas_simulate_rts(cpu, bus);
         return true;
@@ -465,6 +469,10 @@ static bool trap_blkin(coco_t *coco) {
 
     cpu->a = 0;
     cpu->x = buf + length;
+    /* Match CC flags from STA <$81 (last instruction in real BLKIN) */
+    CC_SET(cpu, CC_Z);    /* Z=1: stored value is zero */
+    CC_CLR(cpu, CC_N);    /* N=0: value is positive */
+    CC_CLR(cpu, CC_V);    /* V=0: STA clears overflow */
     cpu->cc |= (CC_I | CC_F);
 
     cas_simulate_rts(cpu, bus);
@@ -500,6 +508,13 @@ static bool trap_csrdon(coco_t *coco) {
     return true;
 }
 
+/* CSWON trap: write leader bytes — skip PIA bit-banging, return immediately.
+ * The BLKOUT trap already writes proper leaders to the .CAS file. */
+static bool trap_cswon(coco_t *coco) {
+    cas_simulate_rts(coco->cpu, coco->bus);
+    return true;
+}
+
 bool coco_cassette_trap(coco_t *coco) {
     if (!coco->cassette.fp) return false;
     if (sam_get_all_ram(&coco->sam)) return false;
@@ -508,6 +523,7 @@ bool coco_cassette_trap(coco_t *coco) {
     case CAS_BLKIN_ADDR:   return trap_blkin(coco);
     case CAS_BLKOUT_ADDR:  return trap_blkout(coco);
     case CAS_CSRDON_ADDR:  return trap_csrdon(coco);
+    case CAS_CSWON_ADDR:   return trap_cswon(coco);
     default: return false;
     }
 }
