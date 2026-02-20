@@ -38,6 +38,9 @@ bool cassette_read_block(cassette_t *cas, uint8_t *type, uint8_t *length,
                          uint8_t *data) {
     if (!cas->fp) return false;
 
+    /* C standard requires fseek between read/write in update mode (r+b) */
+    fseek(cas->fp, 0, SEEK_CUR);
+
     /* Skip leader ($55 bytes), find sync ($3C) */
     int c;
     bool in_leader = false;
@@ -86,6 +89,9 @@ bool cassette_write_block(cassette_t *cas, uint8_t type, uint8_t length,
                           const uint8_t *data) {
     if (!cas->fp) return false;
 
+    /* C standard requires fseek between read/write in update mode (r+b) */
+    fseek(cas->fp, 0, SEEK_CUR);
+
     /* Leader */
     for (int i = 0; i < CAS_LEADER_LENGTH; i++)
         fputc(0x55, cas->fp);
@@ -98,7 +104,7 @@ bool cassette_write_block(cassette_t *cas, uint8_t type, uint8_t length,
     fputc(length, cas->fp);
 
     /* Data */
-    if (length > 0)
+    if (length > 0 && data != NULL)
         fwrite(data, 1, length, cas->fp);
 
     /* Checksum */
