@@ -1,0 +1,88 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+EMU09 is a Motorola 6809 CPU emulator written in C11, with an interactive debug monitor and TRS-80 Color Computer (CoCo 1/2) hardware emulation. It supports Intel HEX and CoCo DECB `.bin` file loading.
+
+## Build
+
+```bash
+cmake -B build -S .
+cmake --build build --config Release
+```
+
+SDL2 (via vcpkg or system package) is auto-detected: if found, the build defines `EMU09_SDL`, compiles `src/devices/sdl_display.c` and `src/devices/sound.c`, and renders the CoCo display/audio in a real window; if not found, it falls back to ANSI terminal rendering with no audio. To force an SDL2 build with vcpkg:
+
+```bash
+cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=<path-to-vcpkg>/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release
+```
+
+The executable lands at `build/emu09` (Linux/macOS) or `build/Release/emu09.exe` (Windows).
+
+## Tests
+
+There is a single test binary (`emu09_tests`) built from the same core sources as `emu09` plus `test/*.c`, using a small vendored framework (`test/testy`). It has no filtering flag — running it always runs every module.
+
+```bash
+cmake --build build --config Release --target emu09_tests
+build/emu09_tests          # or ctest --test-dir build
+```
+
+To add a test module: add `void test_<name>_main(void)` in a new `test/test_<name>.c`, forward-declare and call it from `test/test_all.c`, and add the file to both `EMU09_CORE_SOURCES`-adjacent test lists in `CMakeLists.txt` (the `add_executable(emu09_tests ...)` source list).
+
+## Running the emulator
+
+```bash
+emu09 program.hex                                    # load hex, run from entry point
+emu09 -exec 2000 game.bin                             # DECB binary, explicit start addr
+emu09 -coco -basic roms/bas11.rom -extbasic roms/extbas10.rom   # boot Color BASIC
+emu09 -basic roms/bas11.rom -extbasic roms/extbas10.rom \
+      -cartridge roms/disk11.rom -disk mydisk.dsk     # Disk BASIC + floppy image
+emu09 -monitor                                        # start in the debug monitor
+```
+
+`-basic`, `-extbasic`, `-cartridge`, and `-disk` all imply `-coco` mode. ROMs are not checked into the repo (`.gitignore`d) — see README for where to source `bas11.rom`/`extbas10.rom`. `.DSK` images are created/managed with the companion [dsktools](https://github.com/mseminatore/dsktools) project.
+
+Once running, type `h` at the `emu09>` monitor prompt for the command list (`s` step, `g` go, `b`/`bc`/`bl` breakpoints, `d` disassemble, `m` memory, `r` registers; CoCo mode adds `v`/`sam`/`pia`). Ctrl+C during execution breaks back into the monitor.
+
+## Architecture
+
+```
+src/
+├── main.c            CLI entry point, argument parsing
+├── cpu.h / cpu.c     6809 CPU core: all addressing modes, ALU ops, interrupts (IRQ/FIRQ/NMI), CWAI/SYNC
+├── bus.h / bus.c     Memory bus: device registration, ROM regions/protection, RAM address folding
+├── coco.h / coco.c   CoCo machine integration — wires PIA/SAM/VDG/keyboard/FDC onto the bus, ROM mirroring, tick loop
+├── monitor.h / .c    Interactive debug monitor (step, breakpoints, register/memory inspection)
+├── loader.h / .c     Intel HEX and DECB .bin file loaders (auto-detected by extension/content)
+├── disasm.h / .c     6809 disassembler
+└── devices/
+    ├── uart.h/.c        Memory-mapped UART, standalone (non-CoCo) mode only
+    ├── pia.h/.c         MC6821 PIA — generic, instantiated twice (PIA0: keyboard/joystick/vsync IRQ; PIA1: sound/VDG mode/FIRQ)
+    ├── sam.h/.c         MC6883 SAM address multiplexer (set/clear bit-pair registers, write-through to RAM)
+    ├── vdg.h/.c         MC6847 VDG, ANSI terminal rendering fallback
+    ├── sdl_display.h/.c SDL2 display backend (text/SG4/CG1-6/RG1-6), built only when EMU09_SDL is defined
+    ├── sound.h/.c       SDL2 audio output (6-bit DAC, 44.1kHz), built only when EMU09_SDL is defined
+    ├── keyboard.h/.c    CoCo 8x7 keyboard matrix
+    └── fdc.h/.c         WD1793 floppy disk controller + DSKREG latch, JVC-format .DSK backing store
+
+test/
+├── testy/            Vendored test framework (github.com/mseminatore/testy)
+├── test_all.c        Registers every test module — add new modules here
+└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc)
+```
+
+Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
+
+The CPU core (`cpu.c`) is machine-agnostic and only depends on the bus interface — it has no knowledge of CoCo-specific devices. `coco.c` is the integration point that ticks devices each cycle and routes PIA0/PIA1 interrupt lines to IRQ/FIRQ.
+
+Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro double-evaluation bug in a CPU register-set macro, and subtle PIA CA2/CB2 edge-detection semantics — read that file before touching interrupt or PIA edge-detect logic.
+
+## Known limitations
+
+- No cassette I/O (`CLOAD`/`CSAVE` are non-functional).
+- Only the right joystick is emulated (mapped to mouse position); left joystick stays centered.
+- Only SG4 semigraphics is implemented (SG6/8/12/24 need the VDG EXT pin, unwired on stock CoCo 1/2).

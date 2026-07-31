@@ -4,6 +4,7 @@ build/
 *.bin
 roms/
 *.dsk
+.DS_Store
 
 # Prerequisites
 *.d
