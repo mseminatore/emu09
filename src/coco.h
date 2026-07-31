@@ -8,6 +8,7 @@
 #include "devices/vdg.h"
 #include "devices/keyboard.h"
 #include "devices/fdc.h"
+#include "devices/cassette.h"
 
 #ifdef EMU09_SDL
 #include "devices/sdl_display.h"
@@ -47,6 +48,9 @@ typedef struct {
     /* Floppy disk controller */
     fdc_t      fdc;                /* WD1793 FDC + DSKREG */
 
+    /* Cassette I/O (.CAS file via ROM trapping) */
+    cassette_t cassette;
+
 #ifdef EMU09_SDL
     sdl_display_t *sdl_display;    /* SDL2 display window */
     sound_t       *sound;          /* SDL2 audio output */
@@ -66,5 +70,11 @@ bool coco_load_cartridge(coco_t *coco, const char *filename);
 
 /* Mount a .DSK disk image in drive 0 */
 bool coco_mount_disk(coco_t *coco, const char *filename);
+
+/* Mount a .CAS cassette image */
+bool coco_mount_cassette(coco_t *coco, const char *filename);
+
+/* Check for cassette ROM traps — returns true if a trap was handled */
+bool coco_cassette_trap(coco_t *coco);
 
 #endif /* COCO_H */

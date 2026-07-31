@@ -23,6 +23,7 @@ static void usage(const char *prog) {
     fprintf(stderr, "  -rom FILE ADDR Load ROM file at address (hex)\n");
     fprintf(stderr, "  -cartridge FILE Load cartridge ROM at $C000\n");
     fprintf(stderr, "  -disk FILE     Mount .DSK floppy disk image\n");
+    fprintf(stderr, "  -cas FILE      Mount .CAS cassette image\n");
     fprintf(stderr, "  -monitor        Start in monitor (default: auto-run)\n");
     fprintf(stderr, "  -h              Show this help\n");
 }
@@ -48,6 +49,7 @@ int main(int argc, char *argv[]) {
     uint16_t rom_addr = 0;
     const char *cartridge_rom = NULL;
     const char *disk_image = NULL;
+    const char *cassette_image = NULL;
 
     /* First pass: parse args */
     for (int i = 1; i < argc; i++) {
@@ -75,6 +77,9 @@ int main(int argc, char *argv[]) {
             coco_mode = true;
         } else if (strcmp(argv[i], "-disk") == 0 && i + 1 < argc) {
             disk_image = argv[++i];
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-cas") == 0 && i + 1 < argc) {
+            cassette_image = argv[++i];
             coco_mode = true;
         } else if (strcmp(argv[i], "-monitor") == 0) {
             start_in_monitor = true;
@@ -104,6 +109,8 @@ int main(int argc, char *argv[]) {
             coco_load_cartridge(&coco, cartridge_rom);
         if (disk_image)
             coco_mount_disk(&coco, disk_image);
+        if (cassette_image)
+            coco_mount_cassette(&coco, cassette_image);
 
         /* Reset CPU after ROMs are loaded so vectors are valid */
         cpu_reset(&cpu);
@@ -158,6 +165,7 @@ int main(int argc, char *argv[]) {
 #endif
     free(coco.cart_rom);
     fdc_unmount_disk(&coco.fdc);
+    cassette_unmount(&coco.cassette);
 
     return 0;
 }

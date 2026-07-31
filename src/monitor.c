@@ -195,6 +195,9 @@ static void cmd_go(monitor_t *mon, const char *args) {
             printf("Breakpoint at $%04X\n", mon->cpu->pc);
             break;
         }
+        /* Check for cassette ROM traps before executing instruction */
+        if (mon->coco && coco_cassette_trap((coco_t *)mon->coco))
+            continue;
         cpu_step(mon->cpu);
         step_count++;
 

@@ -21,6 +21,7 @@ set(EMU09_CORE_SOURCES
     src/devices/vdg.c
     src/devices/keyboard.c
     src/devices/fdc.c
+    src/devices/cassette.c
 )
 
 if(SDL2_FOUND)
