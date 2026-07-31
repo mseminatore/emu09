@@ -1,14 +1,14 @@
 # EMU09 — Motorola 6809 Emulator
 
-A Motorola 6809 CPU emulator written in C with an interactive debug monitor, TRS-80 Color Computer hardware emulation, and support for Intel HEX and CoCo DECB `.bin` file formats.
+This project provides a Motorola 6809 CPU emulator written in C. It includes an interactive debug monitor, TRS-80 Color Computer hardware emulation, and support for Intel HEX and CoCo DECB `.bin` file formats.
 
-## Features
+## Basic Features
 
 - **Full 6809 instruction set** — all addressing modes, ALU ops, branches, stack ops, MUL, DAA, SEX, EXG, TFR, LEA, page 2/3 prefixed opcodes, and cycle counting
 - **Interactive debug monitor** — single-step, breakpoints, register/memory inspection, disassembly
 - **File loaders** — Intel HEX (`.hex`, `.ihx`) and CoCo DECB binary (`.bin`) with auto-detection
 - **CoCo 1/2 hardware emulation** — PIA (MC6821 ×2), SAM (MC6883), VDG (MC6847), keyboard matrix
-- **SDL2 display window** — flicker-free CoCo text/semigraphics rendering in a separate window (optional, auto-detected at build time)
+- **SDL2 display window** — CoCo text/semigraphics rendering in a separate window (optional, auto-detected at build time)
 - **SDL2 keyboard input** — keys stay held until released, matching real CoCo keyboard behavior
 - **VDG text display fallback** — renders CoCo text screen to terminal using ANSI escape codes when SDL2 is unavailable
 - **ROM support** — load Color BASIC, Extended Color BASIC, and cartridge ROMs
