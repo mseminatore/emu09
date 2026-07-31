@@ -6,6 +6,13 @@ roms/
 *.dsk
 .DS_Store
 
+# In-source CMake build artifacts (project uses out-of-source build/ instead)
+/CMakeCache.txt
+/CMakeFiles/
+/Makefile
+/cmake_install.cmake
+/CTestTestfile.cmake
+
 # Prerequisites
 *.d
 
