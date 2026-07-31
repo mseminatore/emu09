@@ -1,6 +1,6 @@
 # EMU09 — Motorola 6809 Emulator
 
-[![CMake on a single platform](https://github.com/mseminatore/emu09/actions/workflows/cmake.yml/badge.svg)](https://github.com/mseminatore/emu09/actions/workflows/cmake.yml)
+[![CMake CI](https://github.com/mseminatore/emu09/actions/workflows/cmake.yml/badge.svg)](https://github.com/mseminatore/emu09/actions/workflows/cmake.yml)
 
 This project provides a Motorola 6809 CPU emulator written in C. It includes an interactive debug monitor, TRS-80 Color Computer hardware emulation, and support for Intel HEX and CoCo DECB `.bin` file formats.
 
