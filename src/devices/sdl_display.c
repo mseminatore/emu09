@@ -7,6 +7,7 @@
 #include "sdl_display.h"
 #include "bus.h"
 #include "sam.h"
+#include "vdg.h"
 
 /* ---- CoCo internal character set (8x12 pixel glyphs) ---- */
 
@@ -146,9 +147,9 @@ static const uint8_t coco_font[64][12] = {
     {0x00,0x3C,0x42,0x04,0x08,0x08,0x00,0x08,0x00,0x00,0x00,0x00},
 };
 
-/* ---- SG4 color palette (CSS=0 green set, CSS=1 buff set) ---- */
+/* ---- SG4 color palette (not affected by CSS) ---- */
 
-static const uint32_t sg4_colors_css0[8] = {
+static const uint32_t sg4_colors[8] = {
     0xFF00AA00, /* 0: green */
     0xFFAAAA00, /* 1: yellow */
     0xFF0000AA, /* 2: blue */
@@ -157,17 +158,6 @@ static const uint32_t sg4_colors_css0[8] = {
     0xFF00AAAA, /* 5: cyan */
     0xFFAA00AA, /* 6: magenta */
     0xFFFF5500, /* 7: orange */
-};
-
-static const uint32_t sg4_colors_css1[8] = {
-    0xFFFFFFFF, /* 0: buff */
-    0xFF00AAAA, /* 1: cyan */
-    0xFFAA00AA, /* 2: magenta */
-    0xFFFF5500, /* 3: orange */
-    0xFF00AA00, /* 4: green */
-    0xFFAAAA00, /* 5: yellow */
-    0xFF0000AA, /* 6: blue */
-    0xFFAA0000, /* 7: red */
 };
 
 /* CoCo text mode colors — CSS selects color set */
@@ -205,6 +195,7 @@ struct sdl_display {
     uint32_t      pixels[COCO_SCREEN_W * COCO_SCREEN_H];
     int           mouse_x, mouse_y;  /* last mouse position in window coords */
     bool          mouse_in_window;
+    bool          mouse_button;      /* left button held */
 };
 
 sdl_display_t *sdl_display_init(void) {
@@ -282,9 +273,9 @@ static void draw_char(uint32_t *pixels, int cx, int cy, uint8_t ch_code,
 }
 
 /* Draw a semigraphics-4 block at character position (cx, cy) */
-static void draw_sg4(uint32_t *pixels, int cx, int cy, uint8_t byte, bool css) {
+static void draw_sg4(uint32_t *pixels, int cx, int cy, uint8_t byte) {
     int color_idx = (byte >> 4) & 0x07;
-    uint32_t color = css ? sg4_colors_css1[color_idx] : sg4_colors_css0[color_idx];
+    uint32_t color = sg4_colors[color_idx];
 
     bool tl = (byte & 0x08) != 0;
     bool tr = (byte & 0x04) != 0;
@@ -316,8 +307,8 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
     if (!disp) return;
 
     uint16_t vram_base = sam_get_video_base(sam);
-    bool css = (vdg_mode_bits & 0x80) != 0;  /* PB7: CSS color set */
-    bool ag = (vdg_mode_bits & 0x40) != 0;   /* PB6: A/G alpha/graphics */
+    vdg_mode_t mode = vdg_decode_mode(vdg_mode_bits);
+    bool css = mode.css;
 
     /* Read current video RAM */
     uint8_t screen[512];
@@ -325,11 +316,8 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
         screen[i] = bus_read8(bus, (uint16_t)(vram_base + i));
 
     /* Render pixel buffer from VRAM every frame */
-    if (ag) {
-        /* Graphics mode: decode GM2(PB3):GM1(PB4):GM0(PB5) */
-        uint8_t gm = (uint8_t)(((vdg_mode_bits >> 1) & 0x04) |
-                               ((vdg_mode_bits >> 3) & 0x02) |
-                               ((vdg_mode_bits >> 5) & 0x01));
+    if (mode.graphics) {
+        uint8_t gm = mode.gm;
 
         /*
          * VDG graphics modes (AG=1):
@@ -345,34 +333,36 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
          */
         static const struct {
             int width;        /* native pixel width */
-            int height;       /* native pixel height */
             int bytes_per_row;
             int bpp;          /* bits per pixel: 1 or 2 */
         } gfx_modes[8] = {
-            { 64,  64, 16, 2}, /* CG1 */
-            {128,  64, 16, 1}, /* RG1 */
-            {128,  64, 32, 2}, /* CG2 */
-            {128,  96, 16, 1}, /* RG2 */
-            {128,  96, 32, 2}, /* CG3 */
-            {128, 192, 16, 1}, /* RG3 */
-            {128, 192, 32, 2}, /* CG6 */
-            {256, 192, 32, 1}, /* RG6 */
+            { 64, 16, 2}, /* CG1 */
+            {128, 16, 1}, /* RG1 */
+            {128, 32, 2}, /* CG2 */
+            {128, 16, 1}, /* RG2 */
+            {128, 32, 2}, /* CG3 */
+            {128, 16, 1}, /* RG3 */
+            {128, 32, 2}, /* CG6 */
+            {256, 32, 1}, /* RG6 */
         };
 
         int native_w = gfx_modes[gm].width;
-        int native_h = gfx_modes[gm].height;
         int bpr = gfx_modes[gm].bytes_per_row;
         int bpp = gfx_modes[gm].bpp;
 
         int scale_x = COCO_SCREEN_W / native_w;
-        int scale_y = COCO_SCREEN_H / native_h;
+
+        /* The SAM steps through memory, so its mode (V0-V2) sets how many scan
+         * lines each row of bytes is repeated for. It normally matches the VDG
+         * mode, but programs can mix them (Mega-Bug: RG6 with doubled rows). */
+        static const uint8_t sam_lines_per_row[8] = { 12, 3, 3, 2, 2, 1, 1, 1 };
+        int lines_per_row = sam_lines_per_row[sam_get_video_mode(sam)];
 
         const uint32_t *pal4 = css ? gfx_4color_css1 : gfx_4color_css0;
         uint32_t fg2 = css ? GFX_2COLOR_FG_CSS1 : GFX_2COLOR_FG_CSS0;
 
-        for (int row = 0; row < native_h; row++) {
-            /* Read one row of VRAM */
-            uint16_t row_addr = (uint16_t)(vram_base + row * bpr);
+        for (int line = 0; line < COCO_SCREEN_H; line++) {
+            uint16_t row_addr = (uint16_t)(vram_base + (line / lines_per_row) * bpr);
             int px = 0; /* output pixel x */
 
             for (int col = 0; col < bpr; col++) {
@@ -385,11 +375,7 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
                         for (int sx = 0; sx < scale_x; sx++) {
                             int out_x = px * scale_x + sx;
                             if (out_x < COCO_SCREEN_W) {
-                                for (int sy = 0; sy < scale_y; sy++) {
-                                    int out_y = row * scale_y + sy;
-                                    if (out_y < COCO_SCREEN_H)
-                                        disp->pixels[out_y * COCO_SCREEN_W + out_x] = color;
-                                }
+                                disp->pixels[line * COCO_SCREEN_W + out_x] = color;
                             }
                         }
                         px++;
@@ -401,11 +387,7 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
                         for (int sx = 0; sx < scale_x; sx++) {
                             int out_x = px * scale_x + sx;
                             if (out_x < COCO_SCREEN_W) {
-                                for (int sy = 0; sy < scale_y; sy++) {
-                                    int out_y = row * scale_y + sy;
-                                    if (out_y < COCO_SCREEN_H)
-                                        disp->pixels[out_y * COCO_SCREEN_W + out_x] = color;
-                                }
+                                disp->pixels[line * COCO_SCREEN_W + out_x] = color;
                             }
                         }
                         px++;
@@ -421,7 +403,7 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
             for (int col = 0; col < 32; col++) {
                 uint8_t byte = screen[row * 32 + col];
                 if (byte & 0x80) {
-                    draw_sg4(disp->pixels, col, row, byte, css);
+                    draw_sg4(disp->pixels, col, row, byte);
                 } else if (byte & 0x40) {
                     /* Inverse video */
                     draw_char(disp->pixels, col, row, byte, bg, fg);
@@ -456,6 +438,11 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             disp->mouse_x = ev.motion.x;
             disp->mouse_y = ev.motion.y;
             disp->mouse_in_window = true;
+            break;
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_MOUSEBUTTONUP:
+            if (ev.button.button == SDL_BUTTON_LEFT)
+                disp->mouse_button = (ev.type == SDL_MOUSEBUTTONDOWN);
             break;
         case SDL_WINDOWEVENT:
             if (ev.window.event == SDL_WINDOWEVENT_LEAVE)
@@ -519,6 +506,10 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
         }
     }
     return 0;
+}
+
+bool sdl_display_get_mouse_button(sdl_display_t *disp) {
+    return disp && disp->mouse_button;
 }
 
 bool sdl_display_get_mouse_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y) {

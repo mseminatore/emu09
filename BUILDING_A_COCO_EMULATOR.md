@@ -136,44 +136,31 @@ void pia1_write_port_a(uint8_t data) {
 
 **Symptom:** Graphics modes display incorrectly — wrong colors, wrong resolution, or black screen. Switching from graphics back to text shows garbage.
 
-**Root cause:** The PIA1 Port B bits do NOT map directly to VDG mode register bits. The pin connections are:
+**Root cause:** The mode lines are easy to wire in the wrong order. The pin connections are:
 
 | PIA1 PB Bit | VDG Pin | Function           |
 |-------------|---------|-------------------|
-| PB3         | GM2     | Graphics Mode 2   |
-| PB4         | GM1     | Graphics Mode 1   |
-| PB5         | GM0     | Graphics Mode 0   |
-| PB6         | AG      | Alpha/Graphics    |
-| PB7         | CSS     | Color Set Select  |
+| PB3         | CSS     | Color Set Select  |
+| PB4         | GM0     | Graphics Mode 0   |
+| PB5         | GM1     | Graphics Mode 1   |
+| PB6         | GM2     | Graphics Mode 2   |
+| PB7         | A/G     | Alpha/Graphics    |
 
-Note the non-obvious ordering: GM2 is at PB3 (lowest bit position), GM0 is at PB5 (highest). If you assume GM0=PB3, GM1=PB4, GM2=PB5, every graphics mode will be wrong.
+**Beware of testing with `PMODE 4:SCREEN 1,1` only.** It writes `$F8`, all five bits set, which looks right in any order. `SCREEN 1,0` writes `$F0`, `PMODE 3:SCREEN 1,0` writes `$E0`, and `SCREEN 0,1` writes `$08`; those show whether the order is correct.
 
-**GM extraction from PIA1 PB output:**
 ```c
-uint8_t gm = ((pb >> 1) & 0x04) |   // PB3 → GM2 (bit 2)
-             ((pb >> 3) & 0x02) |    // PB4 → GM1 (bit 1)
-             ((pb >> 5) & 0x01);     // PB5 → GM0 (bit 0)
-uint8_t ag  = (pb >> 6) & 0x01;     // PB6 → AG
-uint8_t css = (pb >> 7) & 0x01;     // PB7 → CSS
+uint8_t ag  = (pb >> 7) & 0x01;
+uint8_t gm  = (pb >> 4) & 0x07;
+uint8_t css = (pb >> 3) & 0x01;
 ```
+
+CSS does not affect semigraphics-4 colors.
 
 ---
 
-### 5. BASIC's Idle Loop Corrupts VDG Mode
+### 5. Do Not Filter `$FF` Writes to `$FF22`
 
-**Symptom:** After BREAK from a graphics program, re-running it shows a screen full of `@` symbols instead of graphics. The VDG mode appears to revert to text mode at random.
-
-**Root cause:** BASIC's keyboard polling idle loop writes `$FF` to PIA1 Port B raw (ORB register). With DDR=`$F8`, the output becomes `$F8` — which maps to RG6+CSS (highest resolution graphics mode). If you naively latch every PB write as a VDG mode change, the idle loop continuously forces a bogus graphics mode.
-
-**Fix:** Filter by checking the *raw* ORB value before DDR masking. Only the idle loop writes `$FF`:
-```c
-void pia1_write_port_b(uint8_t data) {
-    // Only latch VDG mode if this isn't BASIC's idle loop
-    if (pia1.orb != 0xFF) {
-        vdg_latched_mode = data & 0xF8;
-    }
-}
-```
+An earlier version of this emulator ignored writes of `$FF` to PIA1 Port B, believing that BASIC's idle loop made them. BASIC's keyboard scan writes to PIA0 Port B (`$FF02`), not `$FF22`. Programs do write `$FF` to `$FF22` to select RG6 with color set 1, so latch every write.
 
 ---
 
@@ -298,17 +285,12 @@ The interrupt vector mirror is essential — when the CPU reads the reset vector
 
 ## Cartridge ROM Packs
 
-Cartridge ROM packs are mapped at `$C000`, overriding the normal ROM mirror for that range. The auto-start mechanism is simple:
+Cartridge ROM packs are mapped at `$C000`, overriding the normal ROM mirror for that range. There are two auto-start mechanisms:
 
-1. Color BASIC's cold-start routine checks if the byte at `$C000` is `$7E` (the 6809 `JMP` opcode)
-2. If found, BASIC executes `JMP [$C001]` — jumping to the address stored in bytes `$C001-$C002`
-3. The cartridge takes over from there
+- **Program Paks** tie the cartridge port's CART line to a running clock. Its edges reach PIA1 CB1, which raises FIRQ; BASIC's FIRQ handler then jumps to `$C000`.
+- **Disk BASIC** does not use the interrupt. Extended BASIC looks for the signature `DK` at `$C000` during startup and jumps to `$C002`.
 
-This means any ROM file with `$7E` as its first byte will auto-start. Standard 8K ($C000-$DFFF) and 16K ($C000-$FEFF) cartridges are supported.
-
-**What works:** Program Paks like EDTASM+, game cartridges, utility ROMs.
-
-**What doesn't (without more hardware):** Disk Extended BASIC loads at $C000 and auto-starts, but its init code probes the WD1793 FDC at `$FF40-$FF4B`. Without FDC emulation, disk commands won't function.
+8K (`$C000-$DFFF`) and 16K cartridges are supported. The CPU only sees `$C000-$FEFF` of a 16K image, and the interrupt vectors at `$FFE0-$FFFF` must still come from BASIC ROM.
 
 ---
 

@@ -13,6 +13,7 @@ set(EMU09_CORE_SOURCES
     src/bus.c
     src/monitor.c
     src/loader.c
+    src/romfind.c
     src/disasm.c
     src/coco.c
     src/devices/uart.c
@@ -64,6 +65,9 @@ add_executable(emu09_tests
     test/test_pia.c
     test/test_sam.c
     test/test_loader.c
+    test/test_romfind.c
+    test/test_cassette.c
+    test/test_coco.c
     test/test_fdc.c
     ${EMU09_CORE_SOURCES}
 )

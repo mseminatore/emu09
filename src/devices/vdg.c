@@ -37,34 +37,27 @@ static bool is_inverse(uint8_t ch) {
     return (ch & 0x40) != 0;
 }
 
-/* ANSI color codes for CoCo semigraphics-4 colors */
-static const char *sg4_color(int color_index, bool css) {
-    /* CSS=0: green set, CSS=1: buff/orange set */
-    if (!css) {
-        static const char *colors0[] = {
-            "\x1b[42m", /* green */
-            "\x1b[43m", /* yellow */
-            "\x1b[44m", /* blue */
-            "\x1b[41m", /* red */
-            "\x1b[47m", /* buff/white */
-            "\x1b[46m", /* cyan */
-            "\x1b[45m", /* magenta */
-            "\x1b[43m", /* orange → yellow */
-        };
-        return colors0[color_index & 7];
-    } else {
-        static const char *colors1[] = {
-            "\x1b[47m", /* buff/white */
-            "\x1b[46m", /* cyan */
-            "\x1b[45m", /* magenta */
-            "\x1b[43m", /* orange → yellow */
-            "\x1b[42m", /* green */
-            "\x1b[43m", /* yellow */
-            "\x1b[44m", /* blue */
-            "\x1b[41m", /* red */
-        };
-        return colors1[color_index & 7];
-    }
+/* ANSI color codes for CoCo semigraphics-4 colors (not affected by CSS) */
+static const char *sg4_color(int color_index) {
+    static const char *colors[] = {
+        "\x1b[42m", /* green */
+        "\x1b[43m", /* yellow */
+        "\x1b[44m", /* blue */
+        "\x1b[41m", /* red */
+        "\x1b[47m", /* buff/white */
+        "\x1b[46m", /* cyan */
+        "\x1b[45m", /* magenta */
+        "\x1b[43m", /* orange → yellow */
+    };
+    return colors[color_index & 7];
+}
+
+vdg_mode_t vdg_decode_mode(uint8_t pia1b_output) {
+    vdg_mode_t mode;
+    mode.graphics = (pia1b_output & 0x80) != 0;
+    mode.css = (pia1b_output & 0x08) != 0;
+    mode.gm = (pia1b_output >> 4) & 0x07;
+    return mode;
 }
 
 void vdg_init(vdg_t *vdg) {
@@ -83,8 +76,7 @@ void vdg_set_mode(vdg_t *vdg, uint8_t pia1b_output) {
 
 void vdg_refresh(vdg_t *vdg, bus_t *bus, sam_t *sam) {
     uint16_t vram_base = sam_get_video_base(sam);
-    bool ag = (vdg->mode_bits & 0x40) != 0;   /* PB6: A/G bit */
-    bool css = (vdg->mode_bits & 0x80) != 0;  /* PB7: CSS bit */
+    bool ag = vdg_decode_mode(vdg->mode_bits).graphics;
 
     /* Read current video RAM */
     uint8_t screen[VDG_TEXT_SIZE];
@@ -133,12 +125,12 @@ void vdg_refresh(vdg_t *vdg, bus_t *bus, sam_t *sam) {
 
                     /* Use Unicode block characters for quadrants */
                     if (tl && tr && bl && br) {
-                        printf("%s ", sg4_color(color, css));
+                        printf("%s ", sg4_color(color));
                     } else if (!tl && !tr && !bl && !br) {
                         printf("\x1b[0m ");
                     } else {
                         /* Approximate with half-blocks */
-                        printf("%s ", sg4_color(color, css));
+                        printf("%s ", sg4_color(color));
                     }
                     printf("\x1b[0m");
                 } else if (is_inverse(byte)) {

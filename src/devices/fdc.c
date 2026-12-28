@@ -25,15 +25,35 @@ static long fdc_disk_offset(fdc_t *fdc) {
          + (long)(fdc->sector - 1) * FDC_BYTES_PER_SECTOR;
 }
 
+/* Drive selected in DSKREG, or -1 if none */
+static int fdc_selected_drive(const fdc_t *fdc) {
+    if (fdc->dskreg & DSKREG_DRIVE0) return 0;
+    if (fdc->dskreg & DSKREG_DRIVE1) return 1;
+    if (fdc->dskreg & DSKREG_DRIVE2) return 2;
+    if (fdc->dskreg & DSKREG_DRIVE3) return 3;
+    return -1;
+}
+
+/* Drive the current command acts on, or NULL if it is empty or unselected */
+static fdc_drive_t *fdc_active_drive(fdc_t *fdc) {
+    if (fdc->cur_drive < 0 || !fdc->drives[fdc->cur_drive].file)
+        return NULL;
+    return &fdc->drives[fdc->cur_drive];
+}
+
+/* Position the image at the current track/sector */
+static bool fdc_seek_to_sector(fdc_t *fdc, fdc_drive_t *drv) {
+    if (fdc->sector < 1 || fdc->sector > FDC_SECTORS_PER_TRACK) return false;
+    if (fdc->track >= drv->num_tracks) return false;
+    return fseek(drv->file, fdc_disk_offset(fdc), SEEK_SET) == 0;
+}
+
 /* Read a sector from the .DSK file into the buffer */
 static bool fdc_read_sector_from_disk(fdc_t *fdc) {
-    if (!fdc->dsk_file) return false;
-    if (fdc->sector < 1 || fdc->sector > FDC_SECTORS_PER_TRACK) return false;
-    if (fdc->track >= fdc->num_tracks) return false;
+    fdc_drive_t *drv = fdc_active_drive(fdc);
+    if (!drv || !fdc_seek_to_sector(fdc, drv)) return false;
 
-    long offset = fdc_disk_offset(fdc);
-    if (fseek(fdc->dsk_file, offset, SEEK_SET) != 0) return false;
-    size_t n = fread(fdc->sector_buf, 1, FDC_BYTES_PER_SECTOR, fdc->dsk_file);
+    size_t n = fread(fdc->sector_buf, 1, FDC_BYTES_PER_SECTOR, drv->file);
     if (n < FDC_BYTES_PER_SECTOR)
         memset(fdc->sector_buf + n, 0, FDC_BYTES_PER_SECTOR - n);
     return true;
@@ -41,16 +61,23 @@ static bool fdc_read_sector_from_disk(fdc_t *fdc) {
 
 /* Write sector buffer to the .DSK file */
 static bool fdc_write_sector_to_disk(fdc_t *fdc) {
-    if (!fdc->dsk_file || fdc->write_protect) return false;
-    if (fdc->sector < 1 || fdc->sector > FDC_SECTORS_PER_TRACK) return false;
-    if (fdc->track >= fdc->num_tracks) return false;
+    fdc_drive_t *drv = fdc_active_drive(fdc);
+    if (!drv || drv->write_protect || !fdc_seek_to_sector(fdc, drv)) return false;
 
-    long offset = fdc_disk_offset(fdc);
-    if (fseek(fdc->dsk_file, offset, SEEK_SET) != 0) return false;
-    if (fwrite(fdc->sector_buf, 1, FDC_BYTES_PER_SECTOR, fdc->dsk_file)
+    if (fwrite(fdc->sector_buf, 1, FDC_BYTES_PER_SECTOR, drv->file)
             != FDC_BYTES_PER_SECTOR)
         return false;
-    fflush(fdc->dsk_file);
+    fflush(drv->file);
+    return true;
+}
+
+/* Fail a write command if the drive is empty or write-protected */
+static bool fdc_refuse_write(fdc_t *fdc) {
+    fdc_drive_t *drv = fdc_active_drive(fdc);
+    if (drv && !drv->write_protect)
+        return false;
+    fdc->status = drv ? FDC_STAT_WRITE_PROT : FDC_STAT_NOT_READY;
+    fdc_set_intrq(fdc, true);
     return true;
 }
 
@@ -73,7 +100,7 @@ static void fdc_cmd_step(fdc_t *fdc, int direction, bool update) {
         fdc->step_dir = direction;
     int new_track = (int)fdc->track + fdc->step_dir;
     if (new_track < 0) new_track = 0;
-    if (new_track >= fdc->num_tracks) new_track = fdc->num_tracks - 1;
+    if (new_track >= FDC_MAX_TRACKS) new_track = FDC_MAX_TRACKS - 1;
     if (update)
         fdc->track = (uint8_t)new_track;
     fdc->status = (fdc->track == 0) ? FDC_STAT_TRACK0 : 0;
@@ -81,11 +108,6 @@ static void fdc_cmd_step(fdc_t *fdc, int direction, bool update) {
 }
 
 static void fdc_cmd_read_sector(fdc_t *fdc) {
-    if (!fdc->dsk_file) {
-        fdc->status = FDC_STAT_RNF;
-        fdc_set_intrq(fdc, true);
-        return;
-    }
     if (!fdc_read_sector_from_disk(fdc)) {
         fdc->status = FDC_STAT_RNF;
         fdc_set_intrq(fdc, true);
@@ -101,11 +123,8 @@ static void fdc_cmd_read_sector(fdc_t *fdc) {
 }
 
 static void fdc_cmd_write_sector(fdc_t *fdc) {
-    if (!fdc->dsk_file || fdc->write_protect) {
-        fdc->status = FDC_STAT_WRITE_PROT;
-        fdc_set_intrq(fdc, true);
+    if (fdc_refuse_write(fdc))
         return;
-    }
     fdc->buf_pos = 0;
     fdc->buf_len = FDC_BYTES_PER_SECTOR;
     fdc->writing = true;
@@ -132,6 +151,7 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
     fdc->formatting = false;
     fdc->drq_pending = false;
     fdc->completion_delay = 0;
+    fdc->cur_drive = fdc_selected_drive(fdc);
 
     uint8_t type = cmd & 0xF0;
 
@@ -164,6 +184,8 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
             fdc_set_intrq(fdc, true);
             break;
         case 0xF: /* Write Track (format) */
+            if (fdc_refuse_write(fdc))
+                break;
             fdc->status = FDC_STAT_BUSY;
             fdc->formatting = true;
             fdc->format_count = 6250; /* bytes per revolution */
@@ -308,7 +330,7 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
 void fdc_init(fdc_t *fdc, bus_t *bus) {
     memset(fdc, 0, sizeof(*fdc));
     fdc->step_dir = 1;
-    fdc->num_tracks = 35;
+    fdc->cur_drive = -1;
     bus_register_device(bus, 0xFF40, 0xFF4F, fdc, fdc_device_read, fdc_device_write);
 }
 
@@ -328,41 +350,46 @@ void fdc_reset(fdc_t *fdc) {
     fdc->step_dir = 1;
 }
 
-bool fdc_mount_disk(fdc_t *fdc, const char *filename) {
-    fdc_unmount_disk(fdc);
+bool fdc_mount_disk(fdc_t *fdc, int drive, const char *filename) {
+    if (drive < 0 || drive >= FDC_NUM_DRIVES)
+        return false;
+    fdc_unmount_disk(fdc, drive);
+    fdc_drive_t *drv = &fdc->drives[drive];
 
-    fdc->dsk_file = fopen(filename, "r+b");
-    if (!fdc->dsk_file) {
+    drv->file = fopen(filename, "r+b");
+    if (!drv->file) {
         /* Try read-only */
-        fdc->dsk_file = fopen(filename, "rb");
-        if (!fdc->dsk_file) {
+        drv->file = fopen(filename, "rb");
+        if (!drv->file) {
             fprintf(stderr, "FDC: cannot open disk image '%s'\n", filename);
             return false;
         }
-        fdc->write_protect = true;
+        drv->write_protect = true;
     }
 
     /* Determine number of tracks from file size */
-    fseek(fdc->dsk_file, 0, SEEK_END);
-    long size = ftell(fdc->dsk_file);
-    fseek(fdc->dsk_file, 0, SEEK_SET);
+    fseek(drv->file, 0, SEEK_END);
+    long size = ftell(drv->file);
+    fseek(drv->file, 0, SEEK_SET);
 
     int bytes_per_track = FDC_SECTORS_PER_TRACK * FDC_BYTES_PER_SECTOR;
-    fdc->num_tracks = (int)(size / bytes_per_track);
-    if (fdc->num_tracks < 1) fdc->num_tracks = 35;
-    if (fdc->num_tracks > FDC_MAX_TRACKS) fdc->num_tracks = FDC_MAX_TRACKS;
+    drv->num_tracks = (int)(size / bytes_per_track);
+    if (drv->num_tracks < 1) drv->num_tracks = 35;
+    if (drv->num_tracks > FDC_MAX_TRACKS) drv->num_tracks = FDC_MAX_TRACKS;
 
-    printf("Disk mounted: '%s' (%d tracks%s)\n", filename, fdc->num_tracks,
-           fdc->write_protect ? ", read-only" : "");
+    printf("Disk mounted in drive %d: '%s' (%d tracks%s)\n", drive, filename,
+           drv->num_tracks, drv->write_protect ? ", read-only" : "");
     return true;
 }
 
-void fdc_unmount_disk(fdc_t *fdc) {
-    if (fdc->dsk_file) {
-        fclose(fdc->dsk_file);
-        fdc->dsk_file = NULL;
-    }
-    fdc->write_protect = false;
+void fdc_unmount_disk(fdc_t *fdc, int drive) {
+    if (drive < 0 || drive >= FDC_NUM_DRIVES)
+        return;
+    fdc_drive_t *drv = &fdc->drives[drive];
+    if (drv->file)
+        fclose(drv->file);
+    drv->file = NULL;
+    drv->write_protect = false;
 }
 
 void fdc_set_callbacks(fdc_t *fdc, void *ctx,

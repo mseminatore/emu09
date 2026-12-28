@@ -353,6 +353,7 @@ static void cmd_help(monitor_t *mon) {
         printf("  v               Refresh VDG display\n");
         printf("  sam             Show SAM register state\n");
         printf("  pia             Show PIA0/PIA1 state\n");
+        printf("  rewind          Rewind the cassette tape\n");
     }
 }
 
@@ -364,6 +365,16 @@ static void cmd_vdg_refresh(monitor_t *mon) {
     coco_t *c = (coco_t *)mon->coco;
     c->vdg.dirty = true;
     vdg_refresh(&c->vdg, mon->bus, &c->sam);
+}
+
+static void cmd_rewind(monitor_t *mon) {
+    coco_t *c = (coco_t *)mon->coco;
+    if (!c || !c->cassette.fp) {
+        printf("No cassette mounted\n");
+        return;
+    }
+    cassette_rewind(&c->cassette);
+    printf("Cassette rewound\n");
 }
 
 static void cmd_sam_status(monitor_t *mon) {
@@ -435,6 +446,8 @@ void monitor_run(monitor_t *mon) {
         case 'r': case 'R':
             if ((cmd[1] == 'e' || cmd[1] == 'E') && (cmd[2] == 's' || cmd[2] == 'S'))
                 cmd_reset(mon);
+            else if ((cmd[1] == 'e' || cmd[1] == 'E') && (cmd[2] == 'w' || cmd[2] == 'W'))
+                cmd_rewind(mon);
             else
                 cmd_registers(mon, args);
             break;

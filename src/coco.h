@@ -39,11 +39,13 @@ typedef struct {
     /* Joystick: 4 axes (0-63), selected by PIA0 CA2/CB2 mux */
     uint8_t    joy_axis[4];        /* [0]=RX, [1]=RY, [2]=LX, [3]=LY */
     uint8_t    joy_mux;            /* current axis select (0-3) */
+    bool       joy_fire;           /* right joystick fire button held */
 
     /* Cartridge ROM */
     uint8_t   *cart_rom;           /* cartridge ROM data (NULL if none) */
     size_t     cart_rom_size;      /* cartridge ROM size in bytes */
     bool       cart_present;       /* cartridge inserted */
+    bool       cart_autostart;     /* cartridge drives the CART interrupt line */
 
     /* Floppy disk controller */
     fdc_t      fdc;                /* WD1793 FDC + DSKREG */
@@ -68,8 +70,8 @@ bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr);
 /* Load cartridge ROM at $C000 */
 bool coco_load_cartridge(coco_t *coco, const char *filename);
 
-/* Mount a .DSK disk image in drive 0 */
-bool coco_mount_disk(coco_t *coco, const char *filename);
+/* Mount a .DSK disk image in drive 0-3 */
+bool coco_mount_disk(coco_t *coco, int drive, const char *filename);
 
 /* Mount a .CAS cassette image */
 bool coco_mount_cassette(coco_t *coco, const char *filename);

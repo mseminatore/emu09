@@ -70,17 +70,26 @@ emu09 [options] [file]
 | `-bin`              | Force DECB `.bin` format for input file        |
 | `-exec ADDR`        | Set execution address (hex)                    |
 | `-coco`             | Enable CoCo hardware emulation mode            |
-| `-basic FILE`       | Load Color BASIC ROM at `$A000` (implies `-coco`) |
+| `-roms DIR`         | Look for the BASIC ROMs in `DIR` only (implies `-coco`) |
+| `-nodisk`           | Don't load Disk BASIC automatically (implies `-coco`) |
+| `-basic FILE`       | Load Color BASIC ROM at `$A000` (implies `-coco`, turns off the ROM search) |
 | `-extbasic FILE`    | Load Extended Color BASIC ROM at `$8000`        |
 | `-rom FILE ADDR`    | Load a ROM file at the specified address        |
 | `-cartridge FILE`   | Load cartridge ROM at `$C000` (implies `-coco`)  |
-| `-disk FILE`        | Mount a `.DSK` floppy disk image (implies `-coco`) |
+| `-disk FILE`        | Mount a `.DSK` floppy disk image (implies `-coco`). Repeat for drives 1-3 |
+| `-cas FILE`         | Mount a `.CAS` cassette image, creating it if needed (implies `-coco`) |
 | `-monitor`          | Start in debug monitor (default: auto-run)      |
 | `-h`                | Show help                                      |
 
 ### Examples
 
 ```bash
+# Boot the CoCo with whatever BASIC ROMs are found (see "Finding the ROMs")
+emu09
+
+# Same, with a floppy disk image
+emu09 -disk mydisk.dsk
+
 # Load a hex file and start at its entry point
 emu09 program.hex
 
@@ -101,18 +110,38 @@ emu09 -basic roms/bas11.rom -extbasic roms/extbas10.rom \
       -cartridge roms/disk11.rom -disk mydisk.dsk
 
 # Start with no file (empty memory, enter monitor)
-emu09
+emu09 -monitor
 ```
+
+### Finding the ROMs
+
+With no arguments, or in CoCo mode without `-basic`, EMU09 looks for the system
+ROMs by name and uses the newest version it finds:
+
+| ROM            | File names                                         |
+|----------------|----------------------------------------------------|
+| Color BASIC    | `bas13.rom`, `bas12.rom`, `bas11.rom`, `bas10.rom` |
+| Extended BASIC | `extbas11.rom`, `extbas10.rom`                     |
+| Disk BASIC     | `disk11.rom`, `disk10.rom`                         |
+
+It searches `./roms`, the current directory, and `roms/` beside the executable
+or up to two directories above it. Use `-roms DIR` to search a different
+directory instead. Files with the right name but the wrong contents are skipped
+with a warning.
+
+Disk BASIC is loaded only if Extended BASIC is, and not when `-cartridge` or
+`-nodisk` is given. Giving `-basic` turns the search off, so only the ROMs you
+name are loaded.
 
 ### Running Color BASIC
 
 To boot a CoCo with Color BASIC:
 
 ```bash
-emu09 -coco -basic roms/bas11.rom -extbasic roms/extbas10.rom
+emu09
 ```
 
-Then type `g` at the monitor prompt to start execution. BASIC will initialize
+BASIC will initialize
 and display the `OK` prompt. When built with SDL2, the CoCo screen appears in a
 separate window while the debug monitor stays on the terminal. Type BASIC
 commands in the SDL window. Press **Ctrl+C** in the terminal to break back into
@@ -147,6 +176,7 @@ Available only in CoCo mode (`-coco`):
 | `v`     | Force VDG screen refresh             |
 | `sam`   | Show SAM register state              |
 | `pia`   | Show PIA0 and PIA1 register state    |
+| `rewind` | Rewind the cassette tape            |
 
 ### Register Names
 
@@ -218,10 +248,19 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 - **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), and SHIFT are supported.
 - **Joystick** — Right joystick emulated via mouse position over the SDL window (0–63 range). Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
 - **Sound** — 6-bit DAC via PIA1 Port A at 44.1kHz sample rate with SDL2 audio output.
-- **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. BASIC auto-detects cartridges by checking for a `JMP` instruction (`$7E`) at `$C000` and jumps to the cartridge entry point on boot. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges).
+- **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. Program Paks start automatically through the CART interrupt (PIA1 CB1 → FIRQ), as on real hardware. Disk BASIC is started by Extended BASIC, which looks for its `DK` signature. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges).
 - **WD1793 Floppy Disk Controller** — Emulates the CoCo disk controller at `$FF40-$FF4B`. Supports Restore, Seek, Read Sector, Write Sector, and Force Interrupt commands. DRQ halts the CPU for data transfer (matching Disk BASIC's I/O model). INTRQ triggers NMI on command completion. Backed by `.DSK` files in JVC format (raw sectors, 35 tracks × 18 sectors × 256 bytes). Use with Disk Extended BASIC ROM as a cartridge. Create/manage `.DSK` files with [dsktools](https://github.com/mseminatore/dsktools).
 - **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM). Cartridge ROM overrides the mirror at `$C000`.
 - **CPU Interrupts** — PIA0 generates IRQ (vsync at 60Hz); PIA1 generates FIRQ. CWAI and SYNC are fully supported with proper register save behavior.
+
+### Cassette tapes
+
+`emu09 -cas mytape.cas` mounts a tape for `CSAVE`, `CLOAD`, `CSAVEM`, `CLOADM`
+and tape data files. Saves are always added at the end of the tape, so earlier
+programs are kept. After a save, the tape is positioned at the file just saved,
+so a plain `CLOAD` loads it back. When a load reaches the end of the tape it
+gives `?IO ERROR` and rewinds; repeat the command to search from the start. The
+monitor's `rewind` command does the same at any time.
 
 ## File Formats
 
@@ -242,6 +281,6 @@ Tandy Color Computer DECB binary format:
 
 ## Known Limitations
 
-- **No cassette I/O** — `CLOAD`/`CSAVE` commands are not functional.
-- **Left joystick** — Only the right joystick is mapped (to mouse position). Left joystick stays at center.
+- **Cassette** — `CLOAD`/`CSAVE` work by intercepting the Color BASIC ROM routines. Software that drives the cassette hardware directly will not work.
+- **Left joystick** — Only the right joystick is mapped (to mouse position). The left mouse button is the fire button. Left joystick stays at center.
 - **Semigraphics modes** — Only SG4 is implemented. SG6/SG8/SG12/SG24 require the VDG EXT pin, which is not wired on stock CoCo 1/2 hardware.

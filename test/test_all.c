@@ -7,6 +7,9 @@ void test_pia_main(void);
 void test_sam_main(void);
 void test_loader_main(void);
 void test_fdc_main(void);
+void test_romfind_main(void);
+void test_cassette_main(void);
+void test_coco_main(void);
 
 void test_main(int argc, char *argv[]) {
     (void)argc; (void)argv;
@@ -17,4 +20,7 @@ void test_main(int argc, char *argv[]) {
     test_sam_main();
     test_loader_main();
     test_fdc_main();
+    test_romfind_main();
+    test_cassette_main();
+    test_coco_main();
 }

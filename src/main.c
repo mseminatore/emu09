@@ -5,6 +5,7 @@
 #include "cpu.h"
 #include "monitor.h"
 #include "loader.h"
+#include "romfind.h"
 #include "devices/uart.h"
 #include "coco.h"
 #ifdef EMU09_SDL
@@ -13,16 +14,19 @@
 
 static void usage(const char *prog) {
     fprintf(stderr, "Usage: %s [options] [file]\n", prog);
+    fprintf(stderr, "With no arguments, boots the CoCo if its ROMs are found.\n");
     fprintf(stderr, "Options:\n");
     fprintf(stderr, "  -hex            Force Intel HEX format\n");
     fprintf(stderr, "  -bin            Force DECB .bin format\n");
     fprintf(stderr, "  -exec ADDR     Set execution address (hex)\n");
     fprintf(stderr, "  -coco           Enable CoCo hardware emulation\n");
-    fprintf(stderr, "  -basic FILE    Load Color BASIC ROM at $A000\n");
+    fprintf(stderr, "  -roms DIR      Look for the BASIC ROMs in DIR (implies -coco)\n");
+    fprintf(stderr, "  -nodisk        Don't load Disk BASIC automatically (implies -coco)\n");
+    fprintf(stderr, "  -basic FILE    Load Color BASIC ROM at $A000 (turns off ROM search)\n");
     fprintf(stderr, "  -extbasic FILE Load Extended BASIC ROM at $8000\n");
     fprintf(stderr, "  -rom FILE ADDR Load ROM file at address (hex)\n");
     fprintf(stderr, "  -cartridge FILE Load cartridge ROM at $C000\n");
-    fprintf(stderr, "  -disk FILE     Mount .DSK floppy disk image\n");
+    fprintf(stderr, "  -disk FILE     Mount .DSK floppy image; repeat for drives 1-3\n");
     fprintf(stderr, "  -cas FILE      Mount .CAS cassette image\n");
     fprintf(stderr, "  -monitor        Start in monitor (default: auto-run)\n");
     fprintf(stderr, "  -h              Show this help\n");
@@ -48,8 +52,14 @@ int main(int argc, char *argv[]) {
     const char *rom_file = NULL;
     uint16_t rom_addr = 0;
     const char *cartridge_rom = NULL;
-    const char *disk_image = NULL;
+    const char *disk_images[FDC_NUM_DRIVES] = { NULL };
+    int disk_count = 0;
     const char *cassette_image = NULL;
+    const char *roms_dir = NULL;
+    bool no_disk_rom = false;
+    char found_basic[ROMFIND_PATH_LEN];
+    char found_extbasic[ROMFIND_PATH_LEN];
+    char found_disk[ROMFIND_PATH_LEN];
 
     /* First pass: parse args */
     for (int i = 1; i < argc; i++) {
@@ -76,10 +86,21 @@ int main(int argc, char *argv[]) {
             cartridge_rom = argv[++i];
             coco_mode = true;
         } else if (strcmp(argv[i], "-disk") == 0 && i + 1 < argc) {
-            disk_image = argv[++i];
+            i++;
+            if (disk_count < FDC_NUM_DRIVES)
+                disk_images[disk_count++] = argv[i];
+            else
+                fprintf(stderr, "Warning: only %d drives, ignoring '%s'\n",
+                        FDC_NUM_DRIVES, argv[i]);
             coco_mode = true;
         } else if (strcmp(argv[i], "-cas") == 0 && i + 1 < argc) {
             cassette_image = argv[++i];
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-roms") == 0 && i + 1 < argc) {
+            roms_dir = argv[++i];
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-nodisk") == 0) {
+            no_disk_rom = true;
             coco_mode = true;
         } else if (strcmp(argv[i], "-monitor") == 0) {
             start_in_monitor = true;
@@ -89,6 +110,32 @@ int main(int argc, char *argv[]) {
         } else {
             filename = argv[i];
         }
+    }
+
+    /* Find the system ROMs, unless -basic says exactly which set to use.
+     * With no arguments at all, boot the CoCo if Color BASIC is available. */
+    if ((coco_mode || argc == 1) && !basic_rom) {
+        rom_dirs_t dirs;
+        romfind_default_dirs(&dirs, roms_dir, argv[0]);
+
+        if (romfind_locate(ROM_COLOR_BASIC, &dirs, found_basic, sizeof(found_basic))) {
+            basic_rom = found_basic;
+            coco_mode = true;
+            if (!extbasic_rom &&
+                romfind_locate(ROM_EXTENDED_BASIC, &dirs, found_extbasic, sizeof(found_extbasic)))
+                extbasic_rom = found_extbasic;
+            /* Disk BASIC uses the cartridge slot and needs Extended BASIC */
+            if (extbasic_rom && !cartridge_rom && !no_disk_rom &&
+                romfind_locate(ROM_DISK_BASIC, &dirs, found_disk, sizeof(found_disk)))
+                cartridge_rom = found_disk;
+        } else if (coco_mode && !rom_file) {
+            fprintf(stderr, "Warning: no Color BASIC ROM (bas13/bas12/bas11/bas10.rom) found in:\n");
+            for (int i = 0; i < dirs.count; i++)
+                fprintf(stderr, "  %s\n", dirs.dirs[i]);
+            fprintf(stderr, "Use -roms DIR or -basic FILE to say where it is.\n");
+        }
+        if (disk_count > 0 && !cartridge_rom)
+            fprintf(stderr, "Warning: disk image given, but no Disk BASIC ROM is loaded\n");
     }
 
     /* Initialize bus and devices */
@@ -107,8 +154,8 @@ int main(int argc, char *argv[]) {
             coco_load_rom_file(&coco, rom_file, rom_addr);
         if (cartridge_rom)
             coco_load_cartridge(&coco, cartridge_rom);
-        if (disk_image)
-            coco_mount_disk(&coco, disk_image);
+        for (int i = 0; i < disk_count; i++)
+            coco_mount_disk(&coco, i, disk_images[i]);
         if (cassette_image)
             coco_mount_cassette(&coco, cassette_image);
 
@@ -164,7 +211,8 @@ int main(int argc, char *argv[]) {
         sound_shutdown(coco.sound);
 #endif
     free(coco.cart_rom);
-    fdc_unmount_disk(&coco.fdc);
+    for (int i = 0; i < FDC_NUM_DRIVES; i++)
+        fdc_unmount_disk(&coco.fdc, i);
     cassette_unmount(&coco.cassette);
 
     return 0;

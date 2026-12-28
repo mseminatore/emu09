@@ -23,6 +23,7 @@
 #define FDC_SECTORS_PER_TRACK  18
 #define FDC_BYTES_PER_SECTOR   256
 #define FDC_MAX_TRACKS         80
+#define FDC_NUM_DRIVES         4
 
 /* WD1793 status register bits */
 #define FDC_STAT_BUSY       0x01
@@ -54,6 +55,12 @@ typedef void (*fdc_intrq_fn)(void *ctx, bool active);
 typedef void (*fdc_drq_fn)(void *ctx, bool active);
 
 typedef struct {
+    FILE    *file;           /* NULL if the drive is empty */
+    int      num_tracks;
+    bool     write_protect;
+} fdc_drive_t;
+
+typedef struct {
     /* WD1793 registers */
     uint8_t  status;
     uint8_t  track;
@@ -80,10 +87,10 @@ typedef struct {
     int      wt_count;       /* byte counter in current parser state */
     uint8_t  wt_sector_id;   /* sector number from ID field */
 
-    /* Disk image */
-    FILE    *dsk_file;
-    int      num_tracks;
-    bool     write_protect;
+    /* Disk images. The drive is latched from DSKREG when a command starts;
+     * -1 means no drive was selected. */
+    fdc_drive_t drives[FDC_NUM_DRIVES];
+    int      cur_drive;
 
     /* Interrupt/DMA callbacks */
     fdc_intrq_fn intrq_callback;
@@ -104,9 +111,9 @@ typedef struct {
 void fdc_init(fdc_t *fdc, bus_t *bus);
 void fdc_reset(fdc_t *fdc);
 
-/* Mount/unmount a .DSK image file */
-bool fdc_mount_disk(fdc_t *fdc, const char *filename);
-void fdc_unmount_disk(fdc_t *fdc);
+/* Mount/unmount a .DSK image file in drive 0-3 */
+bool fdc_mount_disk(fdc_t *fdc, int drive, const char *filename);
+void fdc_unmount_disk(fdc_t *fdc, int drive);
 
 /* Set INTRQ and DRQ callbacks */
 void fdc_set_callbacks(fdc_t *fdc, void *ctx,

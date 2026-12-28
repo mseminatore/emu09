@@ -15,8 +15,9 @@ static uint8_t rom_mirror_read(void *ctx, uint16_t addr) {
     if (sam_get_all_ram(&coco->sam)) {
         return coco->bus->ram[addr];
     }
-    /* Cartridge ROM overrides the mirror at $C000+ */
-    if (coco->cart_present && addr >= 0xC000) {
+    /* Cartridge ROM overrides the mirror at $C000-$FEFF. The vectors at $FFE0+
+     * always come from BASIC ROM, even with a 16K cartridge. */
+    if (coco->cart_present && addr < 0xFF00) {
         uint16_t offset = addr - 0xC000;
         if (offset < coco->cart_rom_size)
             return coco->cart_rom[offset];
@@ -45,10 +46,14 @@ static uint8_t pia0_read_port_a(void *ctx) {
 
     /* Bit 7: joystick comparator result.
      * DAC value (PIA1 PA bits 7-2) is compared against selected joystick axis.
-     * Returns 0 if DAC < joystick position, 1 if DAC >= joystick position. */
+     * Returns 1 while the joystick position is at or above the DAC level. */
     uint8_t dac = (coco->pia1.ora >> 2) & 0x3F;
     uint8_t joy_val = coco->joy_axis[coco->joy_mux];
-    uint8_t comparator = (dac >= joy_val) ? 0x80 : 0x00;
+    uint8_t comparator = (joy_val >= dac) ? 0x80 : 0x00;
+
+    /* PA0: right joystick fire button, shared with keyboard row 0 */
+    if (coco->joy_fire)
+        kb &= (uint8_t)~0x01;
 
     return (kb & 0x7F) | comparator;
 }
@@ -100,17 +105,8 @@ static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
 static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
     coco_t *coco = (coco_t *)ctx;
     (void)ddr;
-    /*
-     * Latch VDG mode from PB writes. The data is already DDR-masked.
-     *
-     * BASIC's idle loop writes 0xFF to PIA1 PB (raw ORB). With DDR=0xF8
-     * this produces output 0xF8, which would incorrectly switch to RG6
-     * graphics mode. Filter by checking the raw ORB value: only the idle
-     * loop writes 0xFF.
-     */
-    if (coco->pia1.orb != 0xFF) {
-        coco->vdg_latched_mode = data & 0xF8;
-    }
+    /* PB7-3 drive the VDG mode lines. The data is already DDR-masked. */
+    coco->vdg_latched_mode = data & 0xF8;
 }
 
 /* ---- IRQ callbacks ---- */
@@ -177,11 +173,13 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->joy_axis[2] = 31; /* Left X */
     coco->joy_axis[3] = 31; /* Left Y */
     coco->joy_mux = 0;
+    coco->joy_fire = false;
 
     /* Cartridge: none loaded */
     coco->cart_rom = NULL;
     coco->cart_rom_size = 0;
     coco->cart_present = false;
+    coco->cart_autostart = false;
 
     /* CoCo 1/2: 32K RAM with address folding below $8000 */
     bus->ram_size = 0x8000;  /* 32K */
@@ -263,7 +261,7 @@ void coco_tick(coco_t *coco) {
     if (coco->refresh_pending) {
         coco->refresh_pending = false;
 
-        /* Use VDG mode latched from PIA1 PB (filtered to exclude idle loop) */
+        /* Use VDG mode latched from PIA1 PB */
         uint8_t vdg_mode = coco->vdg_latched_mode;
 
 #ifdef EMU09_SDL
@@ -280,6 +278,7 @@ void coco_tick(coco_t *coco) {
                 coco->joy_axis[0] = mx;  /* Right X */
                 coco->joy_axis[1] = my;  /* Right Y */
             }
+            coco->joy_fire = sdl_display_get_mouse_button(coco->sdl_display);
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
                                 vdg_mode);
         } else
@@ -316,6 +315,13 @@ void coco_tick(coco_t *coco) {
         /* Generate vsync — triggers PIA0 CB1 → IRQ (60Hz timer) */
         pia_set_cb1(&coco->pia0, true);
         pia_set_cb1(&coco->pia0, false);
+
+        /* Program Paks tie the CART line to a running clock. The edges reach
+         * PIA1 CB1 → FIRQ, and BASIC's FIRQ handler then jumps to $C000. */
+        if (coco->cart_autostart) {
+            pia_set_cb1(&coco->pia1, true);
+            pia_set_cb1(&coco->pia1, false);
+        }
 
         /* Defer display refresh to next tick (after IRQ handler runs) */
         coco->refresh_pending = true;
@@ -374,9 +380,10 @@ bool coco_load_cartridge(coco_t *coco, const char *filename) {
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
 
-    /* Cartridge ROM: 8K or 16K max ($C000-$FEFF) */
-    if (size <= 0 || size > 0x3F00) {
-        fprintf(stderr, "Error: cartridge '%s' invalid size (%ld bytes, max 16128)\n",
+    /* Up to 16K. The CPU sees $C000-$FEFF; the last 256 bytes of a 16K image
+     * are hidden behind the I/O page. */
+    if (size <= 0 || size > 0x4000) {
+        fprintf(stderr, "Error: cartridge '%s' invalid size (%ld bytes, max 16384)\n",
                 filename, size);
         fclose(f);
         return false;
@@ -400,12 +407,16 @@ bool coco_load_cartridge(coco_t *coco, const char *filename) {
 
     coco->cart_rom_size = (size_t)size;
     coco->cart_present = true;
+    /* Extended BASIC itself starts ROMs marked "DK" (Disk BASIC). Everything
+     * else is a Program Pak, which starts through the CART interrupt. */
+    coco->cart_autostart = !(size >= 2 && coco->cart_rom[0] == 'D' &&
+                             coco->cart_rom[1] == 'K');
     printf("Cartridge loaded: '%s' at $C000 (%ld bytes)\n", filename, size);
     return true;
 }
 
-bool coco_mount_disk(coco_t *coco, const char *filename) {
-    return fdc_mount_disk(&coco->fdc, filename);
+bool coco_mount_disk(coco_t *coco, int drive, const char *filename) {
+    return fdc_mount_disk(&coco->fdc, drive, filename);
 }
 
 bool coco_mount_cassette(coco_t *coco, const char *filename) {
