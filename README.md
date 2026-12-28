@@ -93,6 +93,9 @@ emu09 -disk mydisk.dsk
 # Load a hex file and start at its entry point
 emu09 program.hex
 
+# Boot BASIC, then load and run a machine-language program
+emu09 -coco game.bin
+
 # Load a DECB binary with a specific start address
 emu09 -exec 2000 game.bin
 
@@ -157,7 +160,7 @@ The debug monitor provides an interactive command line for inspecting and contro
 | `r <reg> <val>`      | Set a register to a hex value                    |
 | `d [addr] [count]`   | Disassemble instructions (default: 10 at PC)     |
 | `m <addr> [len]`     | Hex dump memory (default: 64 bytes)              |
-| `m <addr> <val>`     | Write a byte to memory                           |
+| `w <addr> <val>...`  | Write one or more bytes to memory                |
 | `s`                  | Single-step one instruction                      |
 | `g [addr]`           | Run (optionally from address)                    |
 | `b <addr>`           | Set a breakpoint                                 |
@@ -176,7 +179,14 @@ Available only in CoCo mode (`-coco`):
 | `v`     | Force VDG screen refresh             |
 | `sam`   | Show SAM register state              |
 | `pia`   | Show PIA0 and PIA1 register state    |
+| `disk` | List the mounted disks                |
+| `disk [n] <file>` | Mount a `.DSK` image in drive `n` (default 0) |
+| `eject [n]` | Remove the disk from drive `n` (default 0) |
+| `cas [file]` | Mount a `.CAS` image, or remove it if no file is given |
 | `rewind` | Rewind the cassette tape            |
+
+To change disks while a program is running, press **Ctrl+C** in the terminal,
+type `disk 0 other.dsk`, then `g` to carry on.
 
 ### Register Names
 
@@ -228,6 +238,7 @@ Bye!
 | Address         | Description                                   |
 |-----------------|-----------------------------------------------|
 | `$0000-$7FFF`   | RAM (32KB)                                    |
+| `$8000-$FEFF`   | RAM (32KB) in SAM all-RAM mode, otherwise:    |
 | `$8000-$9FFF`   | Extended Color BASIC ROM (8KB, optional)      |
 | `$A000-$BFFF`   | Color BASIC ROM (8KB)                         |
 | `$C000-$FEFF`   | ROM mirror (mirrors `$8000-$BEFF`)            |
@@ -245,7 +256,7 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 - **MC6821 PIA ×2** — Peripheral Interface Adapters with data direction registers, control registers, CA1/CB1/CA2/CB2 edge detection, IRQ generation, and CA2/CB2 output modes (manual, handshake, pulse). PIA0 handles keyboard scanning and joystick comparator; PIA1 handles VDG mode and DAC sound control.
 - **MC6883 SAM** — Synchronous Address Multiplexer with set/clear bit-pair registers for video mode, display offset, memory size, CPU rate, and all-RAM mode. Write-through to underlying RAM.
 - **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text, SG4 semigraphics, and all 8 graphics modes (CG1-CG6, RG1-RG6) in a dedicated 768×576 pixel window (256×192 native, 3× scaled). Falls back to ANSI terminal rendering when SDL2 is unavailable.
-- **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), and SHIFT are supported.
+- **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), CLEAR (Home or Tab), SHIFT, and SHIFT+0 upper/lower case (Caps Lock) are supported. In the terminal fallback, BREAK is Ctrl+B and CLEAR is Ctrl+L.
 - **Joystick** — Right joystick emulated via mouse position over the SDL window (0–63 range). Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
 - **Sound** — 6-bit DAC via PIA1 Port A at 44.1kHz sample rate with SDL2 audio output.
 - **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. Program Paks start automatically through the CART interrupt (PIA1 CB1 → FIRQ), as on real hardware. Disk BASIC is started by Extended BASIC, which looks for its `DK` signature. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges).

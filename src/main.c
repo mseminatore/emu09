@@ -165,6 +165,8 @@ int main(int argc, char *argv[]) {
         monitor_init(&mon, &cpu, &bus);
         mon.coco = &coco;
     } else {
+        if (rom_file)
+            fprintf(stderr, "Warning: -rom is only used in CoCo mode; add -coco\n");
         uart_init(&uart, &bus, UART_DEFAULT_BASE);
         cpu_init(&cpu, &bus);
         cpu_reset(&cpu);
@@ -172,15 +174,15 @@ int main(int argc, char *argv[]) {
     }
 
     if (filename) {
-        if (coco_mode) {
-            /* Defer load until after BASIC initializes */
+        if (coco_mode && basic_rom) {
+            /* Load once BASIC has started, or it would clear the memory */
             strncpy(mon.deferred_file, filename, sizeof(mon.deferred_file) - 1);
             mon.deferred_file[sizeof(mon.deferred_file) - 1] = '\0';
-            mon.deferred_exec = has_exec ? exec_addr : 0;
+            mon.deferred_fmt = fmt;
+            mon.deferred_exec = exec_addr;
+            mon.has_deferred_exec = has_exec;
             mon.has_deferred = true;
             printf("File '%s' will load after BASIC boots.\n", filename);
-            printf("Type 'g' to boot BASIC, then Ctrl+C and 'l %s'\n",
-                   filename);
         } else {
             load_result_t result;
             if (!loader_load(&bus, filename, fmt, &result)) {

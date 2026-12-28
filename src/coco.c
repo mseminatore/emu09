@@ -6,35 +6,30 @@
 #include <SDL.h>
 #endif
 
-/* ---- ROM mirror: $C000-$FEFF mirrors $8000-$BEFF ---- */
-/* When a cartridge is present, $C000+ reads from cartridge ROM instead */
+/* ---- Upper 32K: ROM, or RAM when the SAM is in all-RAM mode ---- */
 
-static uint8_t rom_mirror_read(void *ctx, uint16_t addr) {
+static uint8_t upper_read(void *ctx, uint16_t addr) {
     coco_t *coco = (coco_t *)ctx;
-    /* SAM all-RAM mode: bypass ROM/cartridge, read directly from RAM */
-    if (sam_get_all_ram(&coco->sam)) {
-        return coco->bus->ram[addr];
+
+    /* The interrupt vectors at $FFE0-$FFFF always come from $BFE0-$BFFF,
+     * even in all-RAM mode or with a 16K cartridge. */
+    if (addr < 0xFF00) {
+        if (sam_get_all_ram(&coco->sam))
+            return coco->bus->ram[addr];
+        /* Cartridge ROM overrides the mirror at $C000-$FEFF */
+        if (coco->cart_present && addr >= 0xC000 &&
+            (size_t)(addr - 0xC000) < coco->cart_rom_size)
+            return coco->cart_rom[addr - 0xC000];
     }
-    /* Cartridge ROM overrides the mirror at $C000-$FEFF. The vectors at $FFE0+
-     * always come from BASIC ROM, even with a 16K cartridge. */
-    if (coco->cart_present && addr < 0xFF00) {
-        uint16_t offset = addr - 0xC000;
-        if (offset < coco->cart_rom_size)
-            return coco->cart_rom[offset];
-    }
-    /* Normal mirror: $C000-$FEFF → $8000-$BEFF */
-    uint16_t mirrored = (uint16_t)(addr - 0x4000);
-    return coco->bus->ram[mirrored];
+    /* $8000-$BFFF, mirrored at $C000-$FFFF */
+    return coco->sys_rom[addr & 0x3FFF];
 }
 
-static void rom_mirror_write(void *ctx, uint16_t addr, uint8_t val) {
+static void upper_write(void *ctx, uint16_t addr, uint8_t val) {
     coco_t *coco = (coco_t *)ctx;
-    /* SAM all-RAM mode: allow writes to RAM underlying ROM space */
-    if (sam_get_all_ram(&coco->sam)) {
+    if (addr < 0xFF00 && sam_get_all_ram(&coco->sam))
         coco->bus->ram[addr] = val;
-        return;
-    }
-    /* Otherwise writes are silently ignored (ROM protection) */
+    /* Otherwise writes are ignored (ROM) */
 }
 
 /* ---- PIA0 port callbacks (keyboard) ---- */
@@ -217,14 +212,11 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     /* Cassette (ROM-trapped .CAS file I/O) */
     cassette_init(&coco->cassette);
 
-    /* ROM mirror: $C000-$FEFF mirrors $8000-$BEFF (or cartridge ROM)
-       Registered after I/O devices so they match first */
-    bus_register_device(bus, 0xC000, 0xFEFF,
-                        coco, rom_mirror_read, rom_mirror_write);
-
-    /* Vector area: $FFE0-$FFFF mirrors $BFE0-$BFFF */
-    bus_register_device(bus, 0xFFE0, 0xFFFF,
-                        coco, rom_mirror_read, rom_mirror_write);
+    /* ROM/RAM in the upper 32K and the vectors. Registered after the I/O
+       devices so they match first */
+    memset(coco->sys_rom, 0, sizeof(coco->sys_rom));
+    bus_register_device(bus, 0x8000, 0xFEFF, coco, upper_read, upper_write);
+    bus_register_device(bus, 0xFFE0, 0xFFFF, coco, upper_read, upper_write);
 
 #ifdef EMU09_SDL
     coco->sdl_display = sdl_display_init();
@@ -359,11 +351,20 @@ bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr) {
     }
     fclose(f);
 
-    bool ok = bus_load_rom(coco->bus, addr, data, (uint16_t)size);
+    bool ok;
+    if (addr >= 0x8000) {
+        ok = (size_t)(addr - 0x8000) + (size_t)size <= sizeof(coco->sys_rom);
+        if (ok)
+            memcpy(&coco->sys_rom[addr - 0x8000], data, (size_t)size);
+    } else {
+        ok = (long)addr + size <= 0x8000 &&
+             bus_load_rom(coco->bus, addr, data, (size_t)size);
+    }
     if (ok)
         printf("ROM loaded: '%s' at $%04X (%ld bytes)\n", filename, addr, size);
     else
-        fprintf(stderr, "Error: failed to load ROM at $%04X\n", addr);
+        fprintf(stderr, "Error: '%s' (%ld bytes) does not fit at $%04X; use -cartridge "
+                "for ROMs at $C000\n", filename, size, addr);
 
     free(data);
     return ok;

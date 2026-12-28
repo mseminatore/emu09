@@ -41,6 +41,10 @@ typedef struct {
     uint8_t    joy_mux;            /* current axis select (0-3) */
     bool       joy_fire;           /* right joystick fire button held */
 
+    /* System ROM at $8000-$BFFF, separate from the RAM beneath it so that
+     * programs can use all 64K (SAM all-RAM mode) */
+    uint8_t    sys_rom[0x4000];
+
     /* Cartridge ROM */
     uint8_t   *cart_rom;           /* cartridge ROM data (NULL if none) */
     size_t     cart_rom_size;      /* cartridge ROM size in bytes */
@@ -64,7 +68,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus);
 void coco_reset(coco_t *coco);
 void coco_tick(coco_t *coco);  /* call periodically to handle frame timing */
 
-/* Load ROM file into bus with write-protection */
+/* Load a ROM file: into the system ROM at $8000-$BFFF, or write-protected below that */
 bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr);
 
 /* Load cartridge ROM at $C000 */

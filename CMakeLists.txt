@@ -68,6 +68,7 @@ add_executable(emu09_tests
     test/test_romfind.c
     test/test_cassette.c
     test/test_coco.c
+    test/test_keyboard.c
     test/test_fdc.c
     ${EMU09_CORE_SOURCES}
 )

@@ -81,7 +81,7 @@ static const key_mapping_t key_map[] = {
 #define KEY_MAP_SIZE (sizeof(key_map) / sizeof(key_map[0]))
 
 #define KB_MIN_HOLD_FRAMES 4
-static uint8_t kb_hold[KB_ROWS][KB_COLS]; /* hold countdown per key position */
+#define KB_TYPE_GAP_FRAMES 2
 
 static bool char_available(void) {
 #ifdef _WIN32
@@ -106,88 +106,118 @@ static int read_char(void) {
 #endif
 }
 
-void keyboard_init(keyboard_t *kb) {
+/* Find the matrix position and SHIFT requirement for a key code */
+static bool kb_lookup(int code, kb_key_t *key) {
+    key->code = code;
+    key->shift = KB_SHIFT_HOST;
+
+    switch (code) {
+    case KEY_UP:        key->col = 3; key->row = 3; return true;
+    case KEY_DOWN:      key->col = 4; key->row = 3; return true;
+    case KEY_LEFT:
+    case 0x08:          /* Backspace → LEFT */
+    case 0x7F:          key->col = 5; key->row = 3; return true;
+    case KEY_RIGHT:     key->col = 6; key->row = 3; return true;
+    case KEY_CLEAR:     key->col = 1; key->row = 6; return true;
+    case KEY_BREAK:     key->col = 2; key->row = 6; return true;
+    case KEY_SHIFT:     key->col = 7; key->row = 6; return true;
+    case KEY_CASE_LOCK: key->col = 0; key->row = 4; key->shift = KB_SHIFT_ON; return true;
+    }
+
+    for (size_t i = 0; i < KEY_MAP_SIZE; i++) {
+        if (key_map[i].key == code) {
+            key->col = key_map[i].col;
+            key->row = key_map[i].row;
+            if (key_map[i].shift)
+                key->shift = KB_SHIFT_ON;
+            else if (code == ':' || code == '@')
+                key->shift = KB_SHIFT_OFF;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Rebuild the matrix from the keys that are down */
+static void kb_update_matrix(keyboard_t *kb) {
     memset(kb->matrix, 0xFF, sizeof(kb->matrix)); /* all keys up (active low) */
-    memset(kb_hold, 0, sizeof(kb_hold));
-    kb->break_key = false;
+
+    kb_shift_t shift = KB_SHIFT_HOST;
+    for (int i = 0; i < kb->key_count; i++) {
+        kb->matrix[kb->keys[i].col] &= (uint8_t)~(1 << kb->keys[i].row);
+        if (kb->keys[i].shift != KB_SHIFT_HOST)
+            shift = kb->keys[i].shift; /* the newest such key decides */
+    }
+
+    /* SHIFT = PB7, PA6 */
+    if (shift == KB_SHIFT_ON)
+        kb->matrix[7] &= (uint8_t)~(1 << 6);
+    else if (shift == KB_SHIFT_OFF)
+        kb->matrix[7] |= (1 << 6);
+}
+
+static void kb_remove(keyboard_t *kb, int index) {
+    kb->key_count--;
+    memmove(&kb->keys[index], &kb->keys[index + 1],
+            (size_t)(kb->key_count - index) * sizeof(kb->keys[0]));
+}
+
+void keyboard_init(keyboard_t *kb) {
+    kb->key_count = 0;
+    kb->type_gap = 0;
+    kb_update_matrix(kb);
+}
+
+/* Read one key code from the terminal, or -1 if there is none */
+static int read_terminal_key(void) {
+    if (!char_available())
+        return -1;
+    int ch = read_char();
+
+    if (ch == 27) { /* ESC: arrow key sequence */
+        if (!char_available())
+            return -1;
+        ch = read_char();
+#ifdef _WIN32
+        switch (ch) {
+        case 72: return KEY_UP;
+        case 80: return KEY_DOWN;
+        case 75: return KEY_LEFT;
+        case 77: return KEY_RIGHT;
+        }
+#else
+        if (ch != '[' || !char_available())
+            return -1;
+        switch (read_char()) {
+        case 'A': return KEY_UP;
+        case 'B': return KEY_DOWN;
+        case 'D': return KEY_LEFT;
+        case 'C': return KEY_RIGHT;
+        }
+#endif
+        return -1;
+    }
+    if (ch == 0x02) return KEY_BREAK; /* Ctrl+B */
+    if (ch == 0x0C) return KEY_CLEAR; /* Ctrl+L */
+    return ch < 0x80 ? ch : -1;
 }
 
 void keyboard_update(keyboard_t *kb) {
-    /* Reset all keys to unpressed */
-    memset(kb->matrix, 0xFF, sizeof(kb->matrix));
-    kb->break_key = false;
-
-    if (!char_available())
+    /* A terminal reports typed characters, not key presses. Play them back one
+     * at a time with a gap, so that repeated letters are seen separately. */
+    if (kb->key_count > 0)
         return;
-
-    int ch = read_char();
-    if (ch < 0)
-        return;
-
-    /* Handle escape sequences for arrow keys */
-    if (ch == 27) { /* ESC */
-#ifdef _WIN32
-        if (char_available()) {
-            int ch2 = read_char();
-            switch (ch2) {
-            case 72: ch = 0x80; break; /* UP */
-            case 80: ch = 0x81; break; /* DOWN */
-            case 75: ch = 0x82; break; /* LEFT */
-            case 77: ch = 0x83; break; /* RIGHT */
-            default: return;
-            }
-        } else {
-            return; /* lone ESC */
-        }
-#else
-        if (!char_available()) return;
-        int ch2 = read_char();
-        if (ch2 == '[') {
-            if (!char_available()) return;
-            int ch3 = read_char();
-            switch (ch3) {
-            case 'A': ch = 0x80; break; /* UP */
-            case 'B': ch = 0x81; break; /* DOWN */
-            case 'D': ch = 0x82; break; /* LEFT */
-            case 'C': ch = 0x83; break; /* RIGHT */
-            default: return;
-            }
-        } else {
-            return;
-        }
-#endif
-    }
-
-    /* Arrow keys */
-    switch (ch) {
-    case 0x80: kb->matrix[3] &= ~(1 << 3); return; /* UP: PB3, PA3 */
-    case 0x81: kb->matrix[4] &= ~(1 << 3); return; /* DOWN: PB4, PA3 */
-    case 0x82: kb->matrix[5] &= ~(1 << 3); return; /* LEFT: PB5, PA3 */
-    case 0x83: kb->matrix[6] &= ~(1 << 3); return; /* RIGHT: PB6, PA3 */
-    }
-
-    /* BREAK key (Ctrl+B or ESC) */
-    if (ch == 0x02) { /* Ctrl+B */
-        kb->matrix[2] &= ~(1 << 6); /* BREAK: PB2, PA6 */
-        kb->break_key = true;
+    if (kb->type_gap > 0) {
+        kb->type_gap--;
         return;
     }
 
-    /* Backspace → LEFT arrow */
-    if (ch == 8 || ch == 127) {
-        kb->matrix[5] &= ~(1 << 3); /* LEFT: PB5, PA3 */
+    int code = read_terminal_key();
+    if (code < 0)
         return;
-    }
-
-    /* Look up in key map */
-    for (size_t i = 0; i < KEY_MAP_SIZE; i++) {
-        if (key_map[i].key == ch) {
-            kb->matrix[key_map[i].col] &= ~(1 << key_map[i].row);
-            if (key_map[i].shift)
-                kb->matrix[7] &= ~(1 << 6); /* SHIFT = PB7, PA6 */
-            return;
-        }
-    }
+    keyboard_key_event(kb, code, true);
+    keyboard_key_event(kb, code, false);
+    kb->type_gap = KB_TYPE_GAP_FRAMES;
 }
 
 uint8_t keyboard_read(keyboard_t *kb, uint8_t col_select) {
@@ -202,69 +232,42 @@ uint8_t keyboard_read(keyboard_t *kb, uint8_t col_select) {
     return result;
 }
 
-static void kb_press(keyboard_t *kb, int col, int row) {
-    kb->matrix[col] &= ~(1 << row);
-    kb_hold[col][row] = KB_MIN_HOLD_FRAMES;
-}
-
-static void kb_release(keyboard_t *kb, int col, int row) {
-    /* Only release if hold timer has expired */
-    if (kb_hold[col][row] == 0)
-        kb->matrix[col] |= (1 << row);
-}
-
 void keyboard_key_event(keyboard_t *kb, int key_code, bool pressed) {
-    /* Ignore key-up events — keys auto-release via frame tick hold timer */
-    if (!pressed)
-        return;
+    int i = 0;
+    while (i < kb->key_count && kb->keys[i].code != key_code)
+        i++;
 
-    /* Arrow keys (col=PB, row=PA) */
-    switch (key_code) {
-    case 0x80: /* UP */
-        kb_press(kb, 3, 3);
-        return;
-    case 0x81: /* DOWN */
-        kb_press(kb, 4, 3);
-        return;
-    case 0x82: /* LEFT */
-        kb_press(kb, 5, 3);
-        return;
-    case 0x83: /* RIGHT */
-        kb_press(kb, 6, 3);
-        return;
-    case 0x84: /* BREAK (ESC) */
-        kb_press(kb, 2, 6);
-        kb->break_key = true;
-        return;
-    case 0x85: /* SHIFT */
-        kb_press(kb, 7, 6);
-        return;
-    case 0x08: /* Backspace → LEFT */
-        kb_press(kb, 5, 3);
-        return;
-    }
-
-    /* Look up in key map */
-    for (size_t i = 0; i < KEY_MAP_SIZE; i++) {
-        if (key_map[i].key == key_code) {
-            kb_press(kb, key_map[i].col, key_map[i].row);
-            if (key_map[i].shift)
-                kb_press(kb, 7, 6); /* SHIFT = PB7, PA6 */
-            return;
+    if (!pressed) {
+        if (i < kb->key_count) {
+            kb->keys[i].down = false;
+            if (kb->keys[i].min_frames == 0) {
+                kb_remove(kb, i);
+                kb_update_matrix(kb);
+            }
         }
+        return;
     }
+
+    kb_key_t key;
+    if (!kb_lookup(key_code, &key))
+        return;
+    key.down = true;
+    key.min_frames = KB_MIN_HOLD_FRAMES;
+
+    if (i < kb->key_count)
+        kb_remove(kb, i);
+    else if (kb->key_count >= KB_MAX_KEYS)
+        return;
+    kb->keys[kb->key_count++] = key;
+    kb_update_matrix(kb);
 }
 
 void keyboard_frame_tick(keyboard_t *kb) {
-    for (int col = 0; col < KB_ROWS; col++) {
-        for (int row = 0; row < KB_COLS; row++) {
-            if (kb_hold[col][row] > 0) {
-                kb_hold[col][row]--;
-                if (kb_hold[col][row] == 0) {
-                    /* Hold expired — release key */
-                    kb->matrix[col] |= (1 << row);
-                }
-            }
-        }
+    for (int i = kb->key_count - 1; i >= 0; i--) {
+        if (kb->keys[i].min_frames > 0)
+            kb->keys[i].min_frames--;
+        if (kb->keys[i].min_frames == 0 && !kb->keys[i].down)
+            kb_remove(kb, i);
     }
+    kb_update_matrix(kb);
 }

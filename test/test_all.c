@@ -10,6 +10,7 @@ void test_fdc_main(void);
 void test_romfind_main(void);
 void test_cassette_main(void);
 void test_coco_main(void);
+void test_keyboard_main(void);
 
 void test_main(int argc, char *argv[]) {
     (void)argc; (void)argv;
@@ -23,4 +24,5 @@ void test_main(int argc, char *argv[]) {
     test_romfind_main();
     test_cassette_main();
     test_coco_main();
+    test_keyboard_main();
 }

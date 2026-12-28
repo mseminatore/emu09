@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #define BUS_MEM_SIZE  0x10000  /* 64KB */
 #define BUS_MAX_DEVICES 16
@@ -44,7 +45,7 @@ uint16_t bus_read16(bus_t *bus, uint16_t addr);
 void     bus_write16(bus_t *bus, uint16_t addr, uint16_t val);
 
 /* ROM region support */
-bool     bus_load_rom(bus_t *bus, uint16_t start, const uint8_t *data, uint16_t size);
+bool     bus_load_rom(bus_t *bus, uint16_t start, const uint8_t *data, size_t size);
 bool     bus_is_rom(bus_t *bus, uint16_t addr);
 
 #endif /* BUS_H */

@@ -8,6 +8,7 @@
 #include "bus.h"
 #include "sam.h"
 #include "vdg.h"
+#include "keyboard.h"
 
 /* ---- CoCo internal character set (8x12 pixel glyphs) ---- */
 
@@ -196,6 +197,7 @@ struct sdl_display {
     int           mouse_x, mouse_y;  /* last mouse position in window coords */
     bool          mouse_in_window;
     bool          mouse_button;      /* left button held */
+    uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
 };
 
 sdl_display_t *sdl_display_init(void) {
@@ -423,6 +425,62 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
     SDL_RenderPresent(disp->renderer);
 }
 
+/* Translate a host key to an ASCII or KEY_* code, or 0 if it has no use */
+static int translate_key(SDL_Keycode sym, bool shifted) {
+    switch (sym) {
+    /* Letters */
+    case SDLK_a: return shifted ? 'A' : 'a'; case SDLK_b: return shifted ? 'B' : 'b';
+    case SDLK_c: return shifted ? 'C' : 'c'; case SDLK_d: return shifted ? 'D' : 'd';
+    case SDLK_e: return shifted ? 'E' : 'e'; case SDLK_f: return shifted ? 'F' : 'f';
+    case SDLK_g: return shifted ? 'G' : 'g'; case SDLK_h: return shifted ? 'H' : 'h';
+    case SDLK_i: return shifted ? 'I' : 'i'; case SDLK_j: return shifted ? 'J' : 'j';
+    case SDLK_k: return shifted ? 'K' : 'k'; case SDLK_l: return shifted ? 'L' : 'l';
+    case SDLK_m: return shifted ? 'M' : 'm'; case SDLK_n: return shifted ? 'N' : 'n';
+    case SDLK_o: return shifted ? 'O' : 'o'; case SDLK_p: return shifted ? 'P' : 'p';
+    case SDLK_q: return shifted ? 'Q' : 'q'; case SDLK_r: return shifted ? 'R' : 'r';
+    case SDLK_s: return shifted ? 'S' : 's'; case SDLK_t: return shifted ? 'T' : 't';
+    case SDLK_u: return shifted ? 'U' : 'u'; case SDLK_v: return shifted ? 'V' : 'v';
+    case SDLK_w: return shifted ? 'W' : 'w'; case SDLK_x: return shifted ? 'X' : 'x';
+    case SDLK_y: return shifted ? 'Y' : 'y'; case SDLK_z: return shifted ? 'Z' : 'z';
+    /* Numbers — shifted produces PC equivalents */
+    case SDLK_0: return shifted ? ')' : '0';
+    case SDLK_1: return shifted ? '!' : '1';
+    case SDLK_2: return shifted ? '@' : '2';
+    case SDLK_3: return shifted ? '#' : '3';
+    case SDLK_4: return shifted ? '$' : '4';
+    case SDLK_5: return shifted ? '%' : '5';
+    case SDLK_6: return shifted ? '^' : '6';   /* ^ not on CoCo — unmapped */
+    case SDLK_7: return shifted ? '&' : '7';
+    case SDLK_8: return shifted ? '*' : '8';
+    case SDLK_9: return shifted ? '(' : '9';
+    /* Punctuation */
+    case SDLK_SPACE:      return ' ';
+    case SDLK_RETURN:     return '\r';
+    case SDLK_BACKSPACE:  return 0x08;
+    case SDLK_SEMICOLON:  return shifted ? ':' : ';';
+    case SDLK_QUOTE:      return shifted ? '"' : '\'';
+    case SDLK_COMMA:      return shifted ? '<' : ',';
+    case SDLK_PERIOD:     return shifted ? '>' : '.';
+    case SDLK_SLASH:      return shifted ? '?' : '/';
+    case SDLK_MINUS:      return shifted ? '=' : '-';  /* CoCo: Shift+- = = */
+    case SDLK_EQUALS:     return shifted ? '+' : '=';
+    case SDLK_LEFTBRACKET:  return 0;  /* no CoCo equivalent */
+    /* Arrow keys */
+    case SDLK_UP:    return KEY_UP;
+    case SDLK_DOWN:  return KEY_DOWN;
+    case SDLK_LEFT:  return KEY_LEFT;
+    case SDLK_RIGHT: return KEY_RIGHT;
+    /* Special */
+    case SDLK_ESCAPE:     return KEY_BREAK;
+    case SDLK_LSHIFT:
+    case SDLK_RSHIFT:    return KEY_SHIFT;
+    case SDLK_HOME:
+    case SDLK_TAB:       return KEY_CLEAR;
+    case SDLK_CAPSLOCK:  return KEY_CASE_LOCK;
+    default:             return 0;
+    }
+}
+
 int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
     if (!disp) return 0;
     *key_down = false;
@@ -448,61 +506,25 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             if (ev.window.event == SDL_WINDOWEVENT_LEAVE)
                 disp->mouse_in_window = false;
             break;
-        case SDL_KEYDOWN:
-        case SDL_KEYUP:
-            *key_down = (ev.type == SDL_KEYDOWN);
-            {
-            bool shifted = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
-            switch (ev.key.keysym.sym) {
-            /* Letters */
-            case SDLK_a: return shifted ? 'A' : 'a'; case SDLK_b: return shifted ? 'B' : 'b';
-            case SDLK_c: return shifted ? 'C' : 'c'; case SDLK_d: return shifted ? 'D' : 'd';
-            case SDLK_e: return shifted ? 'E' : 'e'; case SDLK_f: return shifted ? 'F' : 'f';
-            case SDLK_g: return shifted ? 'G' : 'g'; case SDLK_h: return shifted ? 'H' : 'h';
-            case SDLK_i: return shifted ? 'I' : 'i'; case SDLK_j: return shifted ? 'J' : 'j';
-            case SDLK_k: return shifted ? 'K' : 'k'; case SDLK_l: return shifted ? 'L' : 'l';
-            case SDLK_m: return shifted ? 'M' : 'm'; case SDLK_n: return shifted ? 'N' : 'n';
-            case SDLK_o: return shifted ? 'O' : 'o'; case SDLK_p: return shifted ? 'P' : 'p';
-            case SDLK_q: return shifted ? 'Q' : 'q'; case SDLK_r: return shifted ? 'R' : 'r';
-            case SDLK_s: return shifted ? 'S' : 's'; case SDLK_t: return shifted ? 'T' : 't';
-            case SDLK_u: return shifted ? 'U' : 'u'; case SDLK_v: return shifted ? 'V' : 'v';
-            case SDLK_w: return shifted ? 'W' : 'w'; case SDLK_x: return shifted ? 'X' : 'x';
-            case SDLK_y: return shifted ? 'Y' : 'y'; case SDLK_z: return shifted ? 'Z' : 'z';
-            /* Numbers — shifted produces PC equivalents */
-            case SDLK_0: return shifted ? ')' : '0';
-            case SDLK_1: return shifted ? '!' : '1';
-            case SDLK_2: return shifted ? '@' : '2';
-            case SDLK_3: return shifted ? '#' : '3';
-            case SDLK_4: return shifted ? '$' : '4';
-            case SDLK_5: return shifted ? '%' : '5';
-            case SDLK_6: return shifted ? '^' : '6';   /* ^ not on CoCo — unmapped */
-            case SDLK_7: return shifted ? '&' : '7';
-            case SDLK_8: return shifted ? '*' : '8';
-            case SDLK_9: return shifted ? '(' : '9';
-            /* Punctuation */
-            case SDLK_SPACE:      return ' ';
-            case SDLK_RETURN:     return '\r';
-            case SDLK_BACKSPACE:  return 0x08;
-            case SDLK_SEMICOLON:  return shifted ? ':' : ';';
-            case SDLK_QUOTE:      return shifted ? '"' : '\'';
-            case SDLK_COMMA:      return shifted ? '<' : ',';
-            case SDLK_PERIOD:     return shifted ? '>' : '.';
-            case SDLK_SLASH:      return shifted ? '?' : '/';
-            case SDLK_MINUS:      return shifted ? '=' : '-';  /* CoCo: Shift+- = = */
-            case SDLK_EQUALS:     return shifted ? '+' : '=';
-            case SDLK_LEFTBRACKET:  return 0;  /* no CoCo equivalent */
-            /* Arrow keys */
-            case SDLK_UP:    return 0x80;
-            case SDLK_DOWN:  return 0x81;
-            case SDLK_LEFT:  return 0x82;
-            case SDLK_RIGHT: return 0x83;
-            /* Special */
-            case SDLK_ESCAPE:     return 0x84; /* BREAK */
-            case SDLK_LSHIFT:
-            case SDLK_RSHIFT:    return 0x85; /* SHIFT */
-            default: return 0;
-            }
-            }
+        case SDL_KEYDOWN: {
+            if (ev.key.repeat)
+                break;
+            int code = translate_key(ev.key.keysym.sym,
+                                     (ev.key.keysym.mod & KMOD_SHIFT) != 0);
+            if (code == 0)
+                break;
+            disp->key_codes[ev.key.keysym.scancode] = (uint8_t)code;
+            *key_down = true;
+            return code;
+        }
+        case SDL_KEYUP: {
+            /* Release what was pressed, even if Shift has changed since */
+            int code = disp->key_codes[ev.key.keysym.scancode];
+            if (code == 0)
+                break;
+            disp->key_codes[ev.key.keysym.scancode] = 0;
+            return code;
+        }
         }
     }
     return 0;

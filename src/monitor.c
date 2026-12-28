@@ -30,7 +30,10 @@ void monitor_init(monitor_t *mon, cpu_t *cpu, bus_t *bus) {
     mon->coco = NULL;
     mon->has_deferred = false;
     mon->deferred_file[0] = '\0';
+    mon->deferred_fmt = LOAD_FMT_AUTO;
     mon->deferred_exec = 0;
+    mon->has_deferred_exec = false;
+    mon->auto_start = false;
     memset(mon->bp_active, 0, sizeof(mon->bp_active));
 }
 
@@ -116,28 +119,37 @@ static void cmd_disasm(monitor_t *mon, const char *args) {
     }
 }
 
-static void cmd_memory(monitor_t *mon, const char *args) {
-    if (!args || !*args) {
-        printf("Usage: m <addr> [len] | m <addr> <val>\n");
-        return;
-    }
-
+static void cmd_write(monitor_t *mon, const char *args) {
     unsigned int addr, val;
-    int n = sscanf(args, "%x %x", &addr, &val);
+    int used, count = 0;
 
-    if (n == 2 && val <= 0xFF) {
-        /* could be either "dump N bytes" or "write byte" — if second val > 0xFF, it's length */
-        /* heuristic: if second arg was parsed as hex and <=0xFF, check original string */
-        /* for simplicity: 'm addr val' with val<=FF writes a byte */
-        bus_write8(mon->bus, (uint16_t)addr, (uint8_t)val);
-        printf("%04X: %02X\n", (uint16_t)addr, (uint8_t)val);
+    if (sscanf(args, "%x%n", &addr, &used) == 1) {
+        args += used;
+        while (sscanf(args, "%x%n", &val, &used) == 1 && val <= 0xFF) {
+            bus_write8(mon->bus, (uint16_t)(addr + count), (uint8_t)val);
+            args += used;
+            count++;
+        }
+        while (isspace((unsigned char)*args)) args++;
+    }
+    if (count == 0 || *args)
+        printf("Usage: w <addr> <byte> [byte ...]\n");
+    if (count > 0)
+        printf("%d byte%s written at $%04X\n", count, count == 1 ? "" : "s", (uint16_t)addr);
+}
+
+static void cmd_memory(monitor_t *mon, const char *args) {
+    unsigned int addr, val = 0;
+    int n = args ? sscanf(args, "%x %x", &addr, &val) : 0;
+    if (n < 1) {
+        printf("Usage: m <addr> [len]\n");
         return;
     }
 
     /* hex dump */
     int len = 64;
-    if (n >= 2) len = (int)val;
-    if (len <= 0) len = 64;
+    if (n >= 2 && val > 0)
+        len = val > BUS_MEM_SIZE ? BUS_MEM_SIZE : (int)val;
 
     uint16_t a = (uint16_t)addr;
     for (int i = 0; i < len; i += 16) {
@@ -154,7 +166,10 @@ static void cmd_memory(monitor_t *mon, const char *args) {
 }
 
 static void cmd_step(monitor_t *mon) {
-    int cyc = cpu_step(mon->cpu);
+    /* A trapped cassette routine runs as a single step, as in cmd_go */
+    int cyc = 0;
+    if (!mon->coco || !coco_cassette_trap((coco_t *)mon->coco))
+        cyc = cpu_step(mon->cpu);
     if (mon->coco)
         fdc_tick(&((coco_t *)mon->coco)->fdc);
     char buf[64];
@@ -177,6 +192,34 @@ static bool check_breakpoint(monitor_t *mon, uint16_t addr) {
     return false;
 }
 
+/* Load and start the file given on the command line once BASIC is ready, which
+ * is when it first polls the keyboard. */
+static void run_deferred_load(monitor_t *mon) {
+    /* $A000 is BASIC's documented vector to its keyboard routine */
+    if (mon->cpu->pc != bus_read16(mon->bus, 0xA000))
+        return;
+    mon->has_deferred = false;
+
+    load_result_t result;
+    if (!loader_load(mon->bus, mon->deferred_file, (load_format_t)mon->deferred_fmt, &result)) {
+        fprintf(stderr, "Error: failed to load '%s'\n", mon->deferred_file);
+        return;
+    }
+    printf("Loaded '%s'", mon->deferred_file);
+    if (mon->has_deferred_exec || result.has_entry) {
+        uint16_t entry = mon->has_deferred_exec ? mon->deferred_exec : result.entry_addr;
+        bus_write16(mon->bus, 0x009D, entry); /* BASIC's EXEC address */
+        /* Call it like a subroutine: on RTS, BASIC polls the keyboard afresh
+         * rather than taking the program's A register as a key */
+        mon->cpu->s -= 2;
+        bus_write16(mon->bus, mon->cpu->s, mon->cpu->pc);
+        mon->cpu->pc = entry;
+        printf(", running from $%04X", entry);
+    }
+    printf("\n");
+    fflush(stdout);
+}
+
 static void cmd_go(monitor_t *mon, const char *args) {
     if (args && *args) {
         unsigned int addr;
@@ -189,12 +232,20 @@ static void cmd_go(monitor_t *mon, const char *args) {
     mon->running = true;
     break_requested = 0;
     int step_count = 0;
+    bool first = true; /* don't stop again at the breakpoint we resume from */
+#ifdef EMU09_SDL
+    if (mon->coco)
+        ((coco_t *)mon->coco)->sdl_quit = false;
+#endif
 
     while (mon->running && !break_requested) {
-        if (check_breakpoint(mon, mon->cpu->pc)) {
+        if (mon->has_deferred)
+            run_deferred_load(mon);
+        if (!first && check_breakpoint(mon, mon->cpu->pc)) {
             printf("Breakpoint at $%04X\n", mon->cpu->pc);
             break;
         }
+        first = false;
         /* Check for cassette ROM traps before executing instruction */
         if (mon->coco && coco_cassette_trap((coco_t *)mon->coco))
             continue;
@@ -332,13 +383,22 @@ static void cmd_load(monitor_t *mon, const char *args) {
     }
 }
 
+/* True if the command word is exactly this name, ignoring case */
+static bool is_command(const char *cmd, const char *name) {
+    while (*name && tolower((unsigned char)*cmd) == *name) {
+        cmd++;
+        name++;
+    }
+    return !*name && (!*cmd || isspace((unsigned char)*cmd));
+}
+
 static void cmd_help(monitor_t *mon) {
     printf("EMU09 Monitor Commands:\n");
     printf("  r               Show registers\n");
     printf("  r <reg> <val>   Set register (hex value)\n");
     printf("  d [addr] [n]    Disassemble n instructions at addr\n");
     printf("  m <addr> [len]  Hex dump memory\n");
-    printf("  m <addr> <val>  Write byte to memory\n");
+    printf("  w <addr> <val>  Write one or more bytes to memory\n");
     printf("  s               Single step\n");
     printf("  g [addr]        Go (run), optionally from addr\n");
     printf("  b <addr>        Set breakpoint\n");
@@ -353,6 +413,10 @@ static void cmd_help(monitor_t *mon) {
         printf("  v               Refresh VDG display\n");
         printf("  sam             Show SAM register state\n");
         printf("  pia             Show PIA0/PIA1 state\n");
+        printf("  disk            List mounted disks\n");
+        printf("  disk [n] <file> Mount a disk image in drive n (default 0)\n");
+        printf("  eject [n]       Remove the disk from drive n (default 0)\n");
+        printf("  cas [file]      Mount a cassette image, or remove it if no file\n");
         printf("  rewind          Rewind the cassette tape\n");
     }
 }
@@ -365,6 +429,92 @@ static void cmd_vdg_refresh(monitor_t *mon) {
     coco_t *c = (coco_t *)mon->coco;
     c->vdg.dirty = true;
     vdg_refresh(&c->vdg, mon->bus, &c->sam);
+}
+
+/* Copy a file name argument, dropping surrounding quotes and spaces */
+static void copy_filename(char *out, size_t size, const char *args) {
+    size_t len = strlen(args);
+    while (len > 0 && isspace((unsigned char)args[len - 1])) len--;
+    if (len >= 2 && (args[0] == '"' || args[0] == '\'') && args[len - 1] == args[0]) {
+        args++;
+        len -= 2;
+    }
+    snprintf(out, size, "%.*s", (int)len, args);
+}
+
+/* Parse an optional leading drive number; returns -1 if it is out of range */
+static int parse_drive(const char **args) {
+    const char *p = *args;
+    if (!isdigit((unsigned char)p[0]) || (p[1] && !isspace((unsigned char)p[1])))
+        return 0; /* no number: drive 0 */
+    int drive = p[0] - '0';
+    p++;
+    while (isspace((unsigned char)*p)) p++;
+    *args = p;
+    if (drive >= FDC_NUM_DRIVES) {
+        printf("Drive must be 0-%d\n", FDC_NUM_DRIVES - 1);
+        return -1;
+    }
+    return drive;
+}
+
+static void cmd_disk(monitor_t *mon, const char *args) {
+    coco_t *c = (coco_t *)mon->coco;
+    if (!c) {
+        printf("Not in CoCo mode\n");
+        return;
+    }
+    if (!*args) {
+        for (int i = 0; i < FDC_NUM_DRIVES; i++) {
+            fdc_drive_t *drv = &c->fdc.drives[i];
+            printf("  %d: %s%s\n", i, drv->file ? drv->name : "(empty)",
+                   drv->file && drv->write_protect ? " (read-only)" : "");
+        }
+        return;
+    }
+    int drive = parse_drive(&args);
+    if (drive < 0)
+        return;
+    if (!*args) {
+        printf("Usage: disk [n] <file>\n");
+        return;
+    }
+    char filename[256];
+    copy_filename(filename, sizeof(filename), args);
+    coco_mount_disk(c, drive, filename);
+}
+
+static void cmd_eject(monitor_t *mon, const char *args) {
+    coco_t *c = (coco_t *)mon->coco;
+    if (!c) {
+        printf("Not in CoCo mode\n");
+        return;
+    }
+    int drive = parse_drive(&args);
+    if (drive < 0)
+        return;
+    if (*args) {
+        printf("Usage: eject [n]\n");
+        return;
+    }
+    fdc_unmount_disk(&c->fdc, drive);
+    printf("Drive %d is empty\n", drive);
+}
+
+static void cmd_cassette(monitor_t *mon, const char *args) {
+    coco_t *c = (coco_t *)mon->coco;
+    if (!c) {
+        printf("Not in CoCo mode\n");
+        return;
+    }
+    if (!*args) {
+        cassette_unmount(&c->cassette);
+        printf("No cassette mounted\n");
+        return;
+    }
+    char filename[256];
+    copy_filename(filename, sizeof(filename), args);
+    coco_mount_cassette(c, filename);
 }
 
 static void cmd_rewind(monitor_t *mon) {
@@ -442,7 +592,14 @@ void monitor_run(monitor_t *mon) {
         while (*args && !isspace((unsigned char)*args)) args++;
         while (*args && isspace((unsigned char)*args)) args++;
 
+        if (is_command(cmd, "disk"))  { cmd_disk(mon, args); continue; }
+        if (is_command(cmd, "eject")) { cmd_eject(mon, args); continue; }
+        if (is_command(cmd, "cas"))   { cmd_cassette(mon, args); continue; }
+
         switch (cmd[0]) {
+        case 'w': case 'W':
+            cmd_write(mon, args);
+            break;
         case 'r': case 'R':
             if ((cmd[1] == 'e' || cmd[1] == 'E') && (cmd[2] == 's' || cmd[2] == 'S'))
                 cmd_reset(mon);

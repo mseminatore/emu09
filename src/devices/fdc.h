@@ -56,6 +56,7 @@ typedef void (*fdc_drq_fn)(void *ctx, bool active);
 
 typedef struct {
     FILE    *file;           /* NULL if the drive is empty */
+    char     name[256];
     int      num_tracks;
     bool     write_protect;
 } fdc_drive_t;

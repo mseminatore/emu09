@@ -18,7 +18,9 @@ typedef struct {
     void *coco;  /* pointer to coco_t, NULL in standalone mode */
     /* deferred load for CoCo mode */
     char     deferred_file[256];
+    int      deferred_fmt;       /* load_format_t */
     uint16_t deferred_exec;
+    bool     has_deferred_exec;  /* overrides the file's own start address */
     bool     has_deferred;
     bool     auto_start; /* start execution immediately */
 } monitor_t;

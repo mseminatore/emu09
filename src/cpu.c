@@ -145,7 +145,7 @@ static uint16_t ea_indexed(cpu_t *cpu, int *extra_cycles) {
             if (indirect) {
                 ea = fetch16(cpu);
                 /* indirect handled below */
-                *extra_cycles = 2;
+                *extra_cycles = 5;
             }
             break;
         default:
@@ -476,22 +476,15 @@ void cpu_reset(cpu_t *cpu) {
 
 void cpu_set_irq(cpu_t *cpu, bool active) {
     cpu->irq_line = active;
-    if (active && cpu->wait_irq)
-        cpu->wait_irq = false;
 }
 
 void cpu_set_firq(cpu_t *cpu, bool active) {
     cpu->firq_line = active;
-    if (active && cpu->wait_irq)
-        cpu->wait_irq = false;
 }
 
 void cpu_trigger_nmi(cpu_t *cpu) {
-    if (cpu->nmi_armed) {
+    if (cpu->nmi_armed)
         cpu->nmi_pending = true;
-        if (cpu->wait_irq)
-            cpu->wait_irq = false;
-    }
 }
 
 void cpu_set_halt(cpu_t *cpu, bool active) {
@@ -542,22 +535,19 @@ static int handle_interrupts(cpu_t *cpu) {
     return 0;
 }
 
-int cpu_step(cpu_t *cpu) {
-    if (cpu->halted)
-        return 1;
+/* Whether SYNC/CWAI should stop waiting. SYNC resumes on any interrupt line,
+ * masked or not; CWAI only on an interrupt that will be taken. */
+static bool wait_is_over(const cpu_t *cpu) {
+    if (cpu->nmi_pending)
+        return true;
+    if (cpu->cwai)
+        return (cpu->firq_line && !CC_TST(cpu, CC_F)) ||
+               (cpu->irq_line && !CC_TST(cpu, CC_I));
+    return cpu->firq_line || cpu->irq_line;
+}
 
-    /* When waiting (SYNC/CWAI), still advance cycles but don't execute */
-    if (cpu->wait_irq) {
-        cpu->cycles += 1;
-        return 1;
-    }
-
-    int irq_cycles = handle_interrupts(cpu);
-    if (irq_cycles > 0) {
-        cpu->cycles += (uint64_t)irq_cycles;
-        return irq_cycles;
-    }
-
+/* Execute one instruction and return its cycle count */
+static int execute(cpu_t *cpu) {
     uint8_t opcode = fetch8(cpu);
     int cycles = 0;
     int extra = 0;
@@ -1166,6 +1156,23 @@ int cpu_step(cpu_t *cpu) {
         /* illegal / unimplemented opcode */
         cycles = 2;
         break;
+    }
+
+    return cycles;
+}
+
+int cpu_step(cpu_t *cpu) {
+    int cycles;
+
+    if (cpu->wait_irq && wait_is_over(cpu))
+        cpu->wait_irq = false;
+
+    if (cpu->halted || cpu->wait_irq) {
+        cycles = 1; /* time passes, nothing executes */
+    } else {
+        cycles = handle_interrupts(cpu);
+        if (cycles == 0)
+            cycles = execute(cpu);
     }
 
     cpu->cycles += (uint64_t)cycles;

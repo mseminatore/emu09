@@ -258,4 +258,45 @@ void test_cpu_main(void) {
     TESTEX("STD wrote A to [X]", bus.ram[0x0400] == 0x60);
     TESTEX("STD wrote B to [X+1]", bus.ram[0x0401] == 0x60);
     TESTEX("X incremented by 2", cpu.x == 0x0402);
+
+    SUITE("Cycle counting and waiting");
+    {
+        bus_t b;
+        cpu_t c;
+        bus_init(&b);
+        cpu_init(&c, &b);
+        c.pc = 0x1000;
+        bus_write8(&b, 0x1000, 0x10); /* LDY #$1234 */
+        bus_write8(&b, 0x1001, 0x8E);
+        bus_write16(&b, 0x1002, 0x1234);
+        cpu_step(&c);
+        TESTEX("Page 2 instructions add to the cycle count", c.cycles == 4);
+
+        bus_write16(&b, 0xFFF8, 0x3000); /* IRQ vector */
+        bus_write8(&b, 0x2000, 0x3C);    /* CWAI #$FF */
+        bus_write8(&b, 0x2001, 0xFF);
+        c.pc = 0x2000;
+        c.s = 0x4000;
+        c.cc = CC_I | CC_F;
+        cpu_step(&c);
+        cpu_set_irq(&c, true);
+        cpu_step(&c);
+        TESTEX("CWAI ignores a masked interrupt", c.pc == 0x2002 && c.wait_irq);
+        c.cc &= (uint8_t)~CC_I;
+        cpu_step(&c);
+        TESTEX("CWAI takes an unmasked interrupt", c.pc == 0x3000);
+        TESTEX("CWAI pushes the registers once", c.s == 0x4000 - 12);
+
+        bus_write8(&b, 0x2000, 0x13);    /* SYNC */
+        bus_write8(&b, 0x2001, 0x12);    /* NOP */
+        c.pc = 0x2000;
+        c.cc = CC_I | CC_F;
+        cpu_set_irq(&c, false);
+        cpu_step(&c);
+        cpu_step(&c);
+        TESTEX("SYNC waits", c.pc == 0x2001);
+        cpu_set_irq(&c, true);
+        cpu_step(&c);
+        TESTEX("SYNC continues on a masked interrupt", c.pc == 0x2002);
+    }
 }

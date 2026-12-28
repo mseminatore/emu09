@@ -353,19 +353,25 @@ void fdc_reset(fdc_t *fdc) {
 bool fdc_mount_disk(fdc_t *fdc, int drive, const char *filename) {
     if (drive < 0 || drive >= FDC_NUM_DRIVES)
         return false;
-    fdc_unmount_disk(fdc, drive);
-    fdc_drive_t *drv = &fdc->drives[drive];
 
-    drv->file = fopen(filename, "r+b");
-    if (!drv->file) {
+    bool write_protect = false;
+    FILE *file = fopen(filename, "r+b");
+    if (!file) {
         /* Try read-only */
-        drv->file = fopen(filename, "rb");
-        if (!drv->file) {
+        file = fopen(filename, "rb");
+        if (!file) {
+            /* Leaves any disk already in the drive alone */
             fprintf(stderr, "FDC: cannot open disk image '%s'\n", filename);
             return false;
         }
-        drv->write_protect = true;
+        write_protect = true;
     }
+
+    fdc_unmount_disk(fdc, drive);
+    fdc_drive_t *drv = &fdc->drives[drive];
+    drv->file = file;
+    drv->write_protect = write_protect;
+    snprintf(drv->name, sizeof(drv->name), "%s", filename);
 
     /* Determine number of tracks from file size */
     fseek(drv->file, 0, SEEK_END);

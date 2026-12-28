@@ -27,7 +27,7 @@ bool loader_load_ihex(bus_t *bus, const char *filename, load_result_t *result) {
     result->entry_addr = 0;
 
     uint16_t base_addr = 0; /* extended address from type 02/04 */
-    char line[256];
+    char line[600]; /* a full record is 521 characters */
 
     while (fgets(line, sizeof(line), f)) {
         /* skip blank lines */
@@ -75,16 +75,17 @@ bool loader_load_ihex(bus_t *bus, const char *filename, load_result_t *result) {
                 checksum += (uint8_t)hi + (uint8_t)lo;
             }
             break;
-        case 0x03: /* start segment address — provides CS:IP entry */
+        case 0x03: /* start segment address: CS:IP */
+        case 0x05: /* start linear address: the low 16 bits are the entry */
             if (byte_count == 4) {
-                p += 4; /* skip CS */
+                int cs_hi = hex_byte(p); p += 2;
+                int cs_lo = hex_byte(p); p += 2;
                 int ip_hi = hex_byte(p); p += 2;
                 int ip_lo = hex_byte(p); p += 2;
-                if (ip_hi >= 0 && ip_lo >= 0) {
-                    result->has_entry = true;
-                    result->entry_addr = (uint16_t)((ip_hi << 8) | ip_lo);
-                }
-                checksum += 0; /* approximate */
+                if (cs_hi < 0 || cs_lo < 0 || ip_hi < 0 || ip_lo < 0) goto fail;
+                result->has_entry = true;
+                result->entry_addr = (uint16_t)((ip_hi << 8) | ip_lo);
+                checksum += (uint8_t)(cs_hi + cs_lo + ip_hi + ip_lo);
             }
             break;
         case 0x04: /* extended linear address */
@@ -92,7 +93,7 @@ bool loader_load_ihex(bus_t *bus, const char *filename, load_result_t *result) {
                 int hi = hex_byte(p); p += 2;
                 int lo = hex_byte(p); p += 2;
                 if (hi < 0 || lo < 0) goto fail;
-                base_addr = (uint16_t)((hi << 8) | lo);
+                base_addr = 0; /* sets address bits 16-31, which a 6809 lacks */
                 checksum += (uint8_t)hi + (uint8_t)lo;
             }
             break;

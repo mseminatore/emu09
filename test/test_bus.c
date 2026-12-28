@@ -52,4 +52,8 @@ void test_bus_main(void) {
 
     TESTEX("ROM region detected", bus_is_rom(&bus, 0xA001) == true);
     TESTEX("Non-ROM region detected", bus_is_rom(&bus, 0x5000) == false);
+
+    static uint8_t big[0x2000];
+    TESTEX("ROM may end at $FFFF", bus_load_rom(&bus, 0xE000, big, sizeof(big)));
+    TESTEX("ROM past $FFFF is rejected", !bus_load_rom(&bus, 0xF000, big, sizeof(big)));
 }

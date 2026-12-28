@@ -48,7 +48,7 @@ emu09 -monitor                                        # start in the debug monit
 
 `-basic`, `-extbasic`, `-cartridge`, `-disk`, `-cas`, `-roms`, and `-nodisk` all imply `-coco` mode. Without `-basic`, `romfind.c` finds the system ROMs by conventional name and checks their contents. ROMs are not checked into the repo (`.gitignore`d) — see README for where to source `bas11.rom`/`extbas10.rom`. `.DSK` images are created/managed with the companion [dsktools](https://github.com/mseminatore/dsktools) project.
 
-Once running, type `h` at the `emu09>` monitor prompt for the command list (`s` step, `g` go, `b`/`bc`/`bl` breakpoints, `d` disassemble, `m` memory, `r` registers; CoCo mode adds `v`/`sam`/`pia`). Ctrl+C during execution breaks back into the monitor.
+Once running, type `h` at the `emu09>` monitor prompt for the command list (`s` step, `g` go, `b`/`bc`/`bl` breakpoints, `d` disassemble, `m` memory, `r` registers; `w` write; CoCo mode adds `v`/`sam`/`pia`/`disk`/`eject`/`cas`/`rewind`). Ctrl+C during execution breaks back into the monitor.
 
 ## Architecture
 
@@ -76,10 +76,10 @@ src/
 test/
 ├── testy/            Vendored test framework (github.com/mseminatore/testy)
 ├── test_all.c        Registers every test module — add new modules here
-└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc, romfind, cassette, coco)
+└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard)
 ```
 
-Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
+Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected. In CoCo mode the ROM at `$8000-$BFFF` lives in `coco_t.sys_rom`, apart from the RAM under it, so SAM all-RAM mode works; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
 
 The CPU core (`cpu.c`) is machine-agnostic and only depends on the bus interface — it has no knowledge of CoCo-specific devices. `coco.c` is the integration point that ticks devices each cycle and routes PIA0/PIA1 interrupt lines to IRQ/FIRQ.
 

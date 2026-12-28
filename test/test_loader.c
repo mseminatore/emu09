@@ -44,6 +44,26 @@ void test_loader_main(void) {
     ok = loader_load_ihex(&bus, "_test_temp_bad.hex", &result);
     TESTEX("Bad checksum hex file fails", !ok);
 
+    COMMENT("Start address records...");
+    {
+        FILE *f = fopen("_test_temp_bad.hex", "w");
+        if (f) {
+            fprintf(f, ":0400000300001000E9\n:00000001FF\n");
+            fclose(f);
+        }
+    }
+    ok = loader_load_ihex(&bus, "_test_temp_bad.hex", &result);
+    TESTEX("Type 03 sets the entry point", ok && result.has_entry && result.entry_addr == 0x1000);
+    {
+        FILE *f = fopen("_test_temp_bad.hex", "w");
+        if (f) {
+            fprintf(f, ":0400000500002000D7\n:00000001FF\n");
+            fclose(f);
+        }
+    }
+    ok = loader_load_ihex(&bus, "_test_temp_bad.hex", &result);
+    TESTEX("Type 05 sets the entry point", ok && result.has_entry && result.entry_addr == 0x2000);
+
     SUITE("DECB .bin loader");
 
     COMMENT("Load valid DECB file...");

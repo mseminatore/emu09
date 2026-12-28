@@ -101,8 +101,8 @@ void test_coco_main(void) {
 
     SUITE("Cartridge");
     setup();
-    bus.ram[0xBFFE] = 0xA0;
-    bus.ram[0xBFFF] = 0x27;
+    coco.sys_rom[0x3FFE] = 0xA0;
+    coco.sys_rom[0x3FFF] = 0x27;
     TESTEX("No cartridge, no FIRQ", !cart_raises_firq());
     TESTEX("16K cartridge loads", insert_cart(16384, 0x86, 0x06));
     TESTEX("Cartridge is visible at $C000", bus_read8(&bus, 0xC000) == 0x86);
@@ -116,4 +116,49 @@ void test_coco_main(void) {
     insert_cart(8192, 'D', 'K');
     TESTEX("Disk BASIC does not raise FIRQ", !cart_raises_firq());
     teardown();
+
+    SUITE("64K all-RAM mode");
+    setup();
+    coco.sys_rom[0x2000] = 0xA1;          /* $A000 */
+    coco.sys_rom[0x3FF8] = 0xA1;          /* IRQ vector high byte */
+    bus_write8(&bus, 0xA000, 0x55);
+    TESTEX("ROM is write-protected", bus_read8(&bus, 0xA000) == 0xA1);
+    bus_write8(&bus, 0xFFDF, 0);          /* all-RAM on */
+    bus_write8(&bus, 0xA000, 0x55);
+    bus_write8(&bus, 0xE000, 0x66);
+    TESTEX("RAM at $8000-$FEFF is writable",
+           bus_read8(&bus, 0xA000) == 0x55 && bus_read8(&bus, 0xE000) == 0x66);
+    TESTEX("Vectors still come from ROM", bus_read8(&bus, 0xFFF8) == 0xA1);
+    bus_write8(&bus, 0xFFDE, 0);          /* back to ROM */
+    TESTEX("ROM is intact afterwards", bus_read8(&bus, 0xA000) == 0xA1);
+    teardown();
+
+#ifdef EMU09_SDL
+    SUITE("SDL keyboard events");
+    setup();
+    if (coco.sdl_display) {
+        SDL_Event ev;
+        bool down, quit;
+        while (sdl_display_poll(coco.sdl_display, &down, &quit)) {}
+
+        memset(&ev, 0, sizeof(ev));
+        ev.type = SDL_KEYDOWN;
+        ev.key.keysym.sym = SDLK_SEMICOLON;
+        ev.key.keysym.scancode = SDL_SCANCODE_SEMICOLON;
+        ev.key.keysym.mod = KMOD_LSHIFT;
+        SDL_PushEvent(&ev);
+        TESTEX("Shift+; presses ':'",
+               sdl_display_poll(coco.sdl_display, &down, &quit) == ':' && down);
+        ev.key.repeat = 1;
+        SDL_PushEvent(&ev);
+        TESTEX("Auto-repeat is ignored", sdl_display_poll(coco.sdl_display, &down, &quit) == 0);
+        ev.type = SDL_KEYUP;
+        ev.key.repeat = 0;
+        ev.key.keysym.mod = KMOD_NONE;    /* Shift was let go first */
+        SDL_PushEvent(&ev);
+        TESTEX("Release matches the press",
+               sdl_display_poll(coco.sdl_display, &down, &quit) == ':' && !down);
+    }
+    teardown();
+#endif
 }

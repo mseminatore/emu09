@@ -62,8 +62,9 @@ void bus_write16(bus_t *bus, uint16_t addr, uint16_t val) {
     bus_write8(bus, (uint16_t)(addr + 1), (uint8_t)(val & 0xFF));
 }
 
-bool bus_load_rom(bus_t *bus, uint16_t start, const uint8_t *data, uint16_t size) {
-    if (bus->rom_count >= BUS_MAX_ROM_REGIONS)
+bool bus_load_rom(bus_t *bus, uint16_t start, const uint8_t *data, size_t size) {
+    if (bus->rom_count >= BUS_MAX_ROM_REGIONS ||
+        size == 0 || size > (size_t)BUS_MEM_SIZE - start)
         return false;
     memcpy(&bus->ram[start], data, size);
     bus_rom_region_t *r = &bus->rom_regions[bus->rom_count++];
