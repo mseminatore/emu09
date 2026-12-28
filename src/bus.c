@@ -5,6 +5,7 @@ void bus_init(bus_t *bus) {
     memset(bus->ram, 0, BUS_MEM_SIZE);
     bus->device_count = 0;
     bus->rom_count = 0;
+    bus->ram_accesses = 0;
     bus->ram_size = 0; /* no folding by default */
 }
 
@@ -33,6 +34,7 @@ uint8_t bus_read8(bus_t *bus, uint16_t addr) {
         if (addr >= bus->devices[i].start && addr <= bus->devices[i].end)
             return bus->devices[i].read(bus->devices[i].ctx, addr);
     }
+    bus->ram_accesses++;
     return bus->ram[bus_fold_addr(bus, addr)];
 }
 
@@ -48,6 +50,7 @@ void bus_write8(bus_t *bus, uint16_t addr, uint8_t val) {
         if (addr >= bus->rom_regions[i].start && addr <= bus->rom_regions[i].end)
             return;
     }
+    bus->ram_accesses++;
     bus->ram[bus_fold_addr(bus, addr)] = val;
 }
 

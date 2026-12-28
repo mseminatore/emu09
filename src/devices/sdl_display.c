@@ -189,6 +189,8 @@ static const uint32_t gfx_4color_css1[4] = {
 #define GFX_2COLOR_FG_CSS0  0xFF00FF00  /* CSS=0: green */
 #define GFX_2COLOR_FG_CSS1  0xFFFFFFFF  /* CSS=1: buff/white */
 
+#define MAX_DROPS 8
+
 struct sdl_display {
     SDL_Window   *window;
     SDL_Renderer *renderer;
@@ -197,6 +199,8 @@ struct sdl_display {
     int           mouse_x, mouse_y;  /* last mouse position in window coords */
     bool          mouse_in_window;
     bool          mouse_button;      /* left button held */
+    char         *drops[MAX_DROPS];  /* files dropped on the window, oldest first */
+    int           drop_count;
     uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
 };
 
@@ -246,6 +250,8 @@ sdl_display_t *sdl_display_init(void) {
 
 void sdl_display_shutdown(sdl_display_t *disp) {
     if (!disp) return;
+    for (int i = 0; i < disp->drop_count; i++)
+        SDL_free(disp->drops[i]);
     if (disp->texture)  SDL_DestroyTexture(disp->texture);
     if (disp->renderer) SDL_DestroyRenderer(disp->renderer);
     if (disp->window)   SDL_DestroyWindow(disp->window);
@@ -481,6 +487,13 @@ static int translate_key(SDL_Keycode sym, bool shifted) {
     }
 }
 
+void sdl_display_add_drop(sdl_display_t *disp, char *filename) {
+    if (filename && disp->drop_count < MAX_DROPS)
+        disp->drops[disp->drop_count++] = filename;
+    else
+        SDL_free(filename);
+}
+
 int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
     if (!disp) return 0;
     *key_down = false;
@@ -496,6 +509,9 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             disp->mouse_x = ev.motion.x;
             disp->mouse_y = ev.motion.y;
             disp->mouse_in_window = true;
+            break;
+        case SDL_DROPFILE:
+            sdl_display_add_drop(disp, ev.drop.file);
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
@@ -528,6 +544,16 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
         }
     }
     return 0;
+}
+
+char *sdl_display_take_drop(sdl_display_t *disp) {
+    if (!disp || disp->drop_count == 0)
+        return NULL;
+    char *file = disp->drops[0];
+    disp->drop_count--;
+    memmove(&disp->drops[0], &disp->drops[1],
+            (size_t)disp->drop_count * sizeof(disp->drops[0]));
+    return file;
 }
 
 bool sdl_display_get_mouse_button(sdl_display_t *disp) {

@@ -52,22 +52,25 @@ void test_sam_main(void) {
     SUITE("Memory size and CPU rate");
 
     sam_reset(&sam);
-    bus_write8(&bus, 0xFFD5, 0); /* set M0 */
+    bus_write8(&bus, 0xFFDB, 0); /* set M0 */
     TESTEX("M0 set: memory size = 1", sam_get_memory_size(&sam) == 1);
 
-    bus_write8(&bus, 0xFFD7, 0); /* set M1 */
+    bus_write8(&bus, 0xFFDD, 0); /* set M1 */
     TESTEX("M0+M1 set: memory size = 3", sam_get_memory_size(&sam) == 3);
 
     sam_reset(&sam);
-    bus_write8(&bus, 0xFFD9, 0); /* set R0 */
+    bus_write8(&bus, 0xFFD7, 0); /* set R0: POKE 65495,0 */
     TESTEX("R0 set: CPU rate = 1", sam_get_cpu_rate(&sam) == 1);
+    TESTEX("R0 does not affect memory size", sam_get_memory_size(&sam) == 0);
+    bus_write8(&bus, 0xFFD9, 0); /* set R1 */
+    TESTEX("R0+R1 set: CPU rate = 3", sam_get_cpu_rate(&sam) == 3);
 
     SUITE("All-RAM mode");
 
     sam_reset(&sam);
-    TESTEX("P1 clear: all-RAM = false", sam_get_all_ram(&sam) == false);
-    bus_write8(&bus, 0xFFDF, 0); /* set P1 */
-    TESTEX("P1 set: all-RAM = true", sam_get_all_ram(&sam) == true);
-    bus_write8(&bus, 0xFFDE, 0); /* clear P1 */
-    TESTEX("P1 cleared: all-RAM = false", sam_get_all_ram(&sam) == false);
+    TESTEX("TY clear: all-RAM = false", sam_get_all_ram(&sam) == false);
+    bus_write8(&bus, 0xFFDF, 0); /* set TY */
+    TESTEX("TY set: all-RAM = true", sam_get_all_ram(&sam) == true);
+    bus_write8(&bus, 0xFFDE, 0); /* clear TY */
+    TESTEX("TY cleared: all-RAM = false", sam_get_all_ram(&sam) == false);
 }

@@ -90,7 +90,7 @@ static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
     {
         coco_t *coco = (coco_t *)ctx;
         uint8_t dac6 = (data >> 2) & 0x3F;
-        sound_update_dac(coco->sound, dac6, coco->cpu->cycles);
+        sound_update_dac(coco->sound, dac6, coco->half_cycles / 2);
     }
 #else
     (void)ctx;
@@ -157,7 +157,8 @@ static void fdc_drq_handler(void *ctx, bool active) {
 void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->cpu = cpu;
     coco->bus = bus;
-    coco->last_frame_cycles = 0;
+    coco->half_cycles = 0;
+    coco->last_frame = 0;
     coco->vdg_enabled = true;
     coco->refresh_pending = false;
     coco->vdg_latched_mode = 0;
@@ -234,13 +235,71 @@ void coco_reset(coco_t *coco) {
     vdg_init(&coco->vdg);
     keyboard_init(&coco->keyboard);
     fdc_reset(&coco->fdc);
-    coco->last_frame_cycles = 0;
+    coco->last_frame = coco->half_cycles;
 }
+
+int coco_step(coco_t *coco) {
+    /* Check for cassette ROM traps before executing the instruction */
+    if (coco_cassette_trap(coco))
+        return 0;
+
+    uint8_t rate = sam_get_cpu_rate(&coco->sam);
+    if (rate == 1 && sam_get_all_ram(&coco->sam))
+        rate = 0; /* the address-dependent rate needs ROM in the map */
+    uint32_t ram_before = coco->bus->ram_accesses;
+    int cycles = cpu_step(coco->cpu);
+
+    if (rate == 0) {
+        coco->half_cycles += (uint64_t)cycles * 2;
+    } else {
+        coco->half_cycles += (uint64_t)cycles;
+        /* Address-dependent rate: RAM still runs at normal speed */
+        if (rate == 1)
+            coco->half_cycles += coco->bus->ram_accesses - ram_before;
+    }
+
+    /* FDC needs per-step DRQ re-assertion for HALT-driven transfers */
+    fdc_tick(&coco->fdc);
+    return cycles;
+}
+
+#ifdef EMU09_SDL
+static bool has_extension(const char *filename, const char *ext) {
+    size_t flen = strlen(filename), elen = strlen(ext);
+    return flen > elen && SDL_strcasecmp(filename + flen - elen, ext) == 0;
+}
+
+/* Mount image files dropped on the window. Several disks dropped together go
+ * in drives 0, 1, 2 and 3. */
+static void mount_dropped_files(coco_t *coco) {
+    /* Don't change disks in the middle of a sector */
+    if (coco->fdc.status & FDC_STAT_BUSY)
+        return;
+
+    int drive = 0;
+    char *filename;
+    while ((filename = sdl_display_take_drop(coco->sdl_display)) != NULL) {
+        if (has_extension(filename, ".dsk")) {
+            if (drive < FDC_NUM_DRIVES)
+                coco_mount_disk(coco, drive++, filename);
+            else
+                fprintf(stderr, "Only %d drives, ignoring '%s'\n", FDC_NUM_DRIVES, filename);
+        } else if (has_extension(filename, ".cas")) {
+            coco_mount_cassette(coco, filename);
+        } else {
+            fprintf(stderr, "Cannot mount '%s': only .dsk and .cas files can be "
+                    "dropped on the window\n", filename);
+        }
+        fflush(stdout);
+        SDL_free(filename);
+    }
+}
+#endif
 
 void coco_tick(coco_t *coco) {
     /* Flush audio samples based on elapsed CPU cycles */
 #ifdef EMU09_SDL
-    sound_flush(coco->sound, coco->cpu->cycles);
+    sound_flush(coco->sound, coco->half_cycles / 2);
 #endif
 
     /*
@@ -264,6 +323,7 @@ void coco_tick(coco_t *coco) {
                 if (quit) { coco->sdl_quit = true; break; }
                 if (key) keyboard_key_event(&coco->keyboard, key, key_down);
             }
+            mount_dropped_files(coco);
             /* Map mouse position to right joystick */
             uint8_t mx, my;
             if (sdl_display_get_mouse_joy(coco->sdl_display, &mx, &my)) {
@@ -287,9 +347,8 @@ void coco_tick(coco_t *coco) {
     }
 
     /* Phase 1: frame boundary — fire vsync FIRQ */
-    uint64_t elapsed = coco->cpu->cycles - coco->last_frame_cycles;
-    if (elapsed >= COCO_CYCLES_PER_FRAME) {
-        coco->last_frame_cycles = coco->cpu->cycles;
+    if (coco->half_cycles - coco->last_frame >= COCO_CYCLES_PER_FRAME * 2) {
+        coco->last_frame = coco->half_cycles;
 
         /* Real-time throttle: wait until ~16.6ms have passed since last frame */
 #ifdef EMU09_SDL

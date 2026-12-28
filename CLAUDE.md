@@ -81,7 +81,7 @@ test/
 
 Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected. In CoCo mode the ROM at `$8000-$BFFF` lives in `coco_t.sys_rom`, apart from the RAM under it, so SAM all-RAM mode works; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
 
-The CPU core (`cpu.c`) is machine-agnostic and only depends on the bus interface — it has no knowledge of CoCo-specific devices. `coco.c` is the integration point that ticks devices each cycle and routes PIA0/PIA1 interrupt lines to IRQ/FIRQ.
+The CPU core (`cpu.c`) is machine-agnostic and only depends on the bus interface — it has no knowledge of CoCo-specific devices. Machine time is `coco_t.half_cycles`, advanced by `coco_step()` according to the SAM speed setting; use it, not `cpu->cycles`, for anything timed. `coco.c` is the integration point that ticks devices each cycle and routes PIA0/PIA1 interrupt lines to IRQ/FIRQ.
 
 Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro double-evaluation bug in a CPU register-set macro, and subtle PIA CA2/CB2 edge-detection semantics — read that file before touching interrupt or PIA edge-detect logic.
 

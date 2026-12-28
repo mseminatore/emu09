@@ -12,12 +12,12 @@
  * Bit 7  = F4  ($FFCE/$FFCF)
  * Bit 8  = F5  ($FFD0/$FFD1)
  * Bit 9  = F6  ($FFD2/$FFD3)
- * Bit 10 = M0  ($FFD4/$FFD5)
- * Bit 11 = M1  ($FFD6/$FFD7)
- * Bit 12 = R0  ($FFD8/$FFD9)
- * Bit 13 = R1  ($FFDA/$FFDB)
- * Bit 14 = (reserved)
- * Bit 15 = P1  ($FFDE/$FFDF)
+ * Bit 10 = P1  ($FFD4/$FFD5)
+ * Bit 11 = R0  ($FFD6/$FFD7)
+ * Bit 12 = R1  ($FFD8/$FFD9)
+ * Bit 13 = M0  ($FFDA/$FFDB)
+ * Bit 14 = M1  ($FFDC/$FFDD)
+ * Bit 15 = TY  ($FFDE/$FFDF)
  */
 
 static uint8_t sam_device_read(void *ctx, uint16_t addr) {
@@ -69,13 +69,13 @@ uint16_t sam_get_video_base(sam_t *sam) {
 }
 
 uint8_t sam_get_memory_size(sam_t *sam) {
-    return (uint8_t)((sam->reg >> 10) & 0x03); /* bits 10-11: M0-M1 */
+    return (uint8_t)((sam->reg >> 13) & 0x03); /* bits 13-14: M0-M1 */
 }
 
 uint8_t sam_get_cpu_rate(sam_t *sam) {
-    return (uint8_t)((sam->reg >> 12) & 0x03); /* bits 12-13: R0-R1 */
+    return (uint8_t)((sam->reg >> 11) & 0x03); /* bits 11-12: R0-R1 */
 }
 
 bool sam_get_all_ram(sam_t *sam) {
-    return (sam->reg >> 15) & 1;               /* bit 15: P1 */
+    return (sam->reg >> 15) & 1;               /* bit 15: TY */
 }

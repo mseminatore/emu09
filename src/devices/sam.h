@@ -12,9 +12,10 @@
  * Bit layout (16 bits total):
  *   V0-V2 (3 bits): video display mode
  *   F0-F6 (7 bits): video display offset
- *   M0-M1 (2 bits): memory size
+ *   P1    (1 bit):  RAM page (not emulated)
  *   R0-R1 (2 bits): MPU rate
- *   P1    (1 bit):  all-RAM mode (map type)
+ *   M0-M1 (2 bits): memory size
+ *   TY    (1 bit):  all-RAM mode (map type)
  */
 
 #define SAM_BASE_ADDR  0xFFC0
@@ -34,7 +35,7 @@ void     sam_reset(sam_t *sam);
 uint8_t  sam_get_video_mode(sam_t *sam);       /* V0-V2 (3 bits) */
 uint16_t sam_get_video_base(sam_t *sam);        /* F0-F6 → address */
 uint8_t  sam_get_memory_size(sam_t *sam);       /* M0-M1 */
-uint8_t  sam_get_cpu_rate(sam_t *sam);          /* R0-R1 */
-bool     sam_get_all_ram(sam_t *sam);           /* P1 */
+uint8_t  sam_get_cpu_rate(sam_t *sam);          /* R0-R1: 0=normal, 1=fast except RAM, 2-3=fast */
+bool     sam_get_all_ram(sam_t *sam);           /* TY */
 
 #endif /* SAM_H */

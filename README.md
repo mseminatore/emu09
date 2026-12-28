@@ -186,7 +186,9 @@ Available only in CoCo mode (`-coco`):
 | `rewind` | Rewind the cassette tape            |
 
 To change disks while a program is running, press **Ctrl+C** in the terminal,
-type `disk 0 other.dsk`, then `g` to carry on.
+type `disk 0 other.dsk`, then `g` to carry on. With SDL2 you can instead drop
+`.dsk` or `.cas` files on the window. A dropped disk goes in drive 0; several
+dropped together fill drives 0-3.
 
 ### Register Names
 
@@ -254,7 +256,7 @@ Bye!
 EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 
 - **MC6821 PIA ×2** — Peripheral Interface Adapters with data direction registers, control registers, CA1/CB1/CA2/CB2 edge detection, IRQ generation, and CA2/CB2 output modes (manual, handshake, pulse). PIA0 handles keyboard scanning and joystick comparator; PIA1 handles VDG mode and DAC sound control.
-- **MC6883 SAM** — Synchronous Address Multiplexer with set/clear bit-pair registers for video mode, display offset, memory size, CPU rate, and all-RAM mode. Write-through to underlying RAM.
+- **MC6883 SAM** — Synchronous Address Multiplexer with set/clear bit-pair registers for video mode, display offset, memory size, CPU rate, and all-RAM mode. Double speed works as on a real machine: `POKE 65495,0` speeds up everything except RAM access, `POKE 65497,0` speeds up everything, and `POKE 65494,0` / `POKE 65496,0` undo them. Unlike real hardware, the picture stays readable and disk access keeps working. Sounds play at a higher pitch. Write-through to underlying RAM.
 - **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text, SG4 semigraphics, and all 8 graphics modes (CG1-CG6, RG1-RG6) in a dedicated 768×576 pixel window (256×192 native, 3× scaled). Falls back to ANSI terminal rendering when SDL2 is unavailable.
 - **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), CLEAR (Home or Tab), SHIFT, and SHIFT+0 upper/lower case (Caps Lock) are supported. In the terminal fallback, BREAK is Ctrl+B and CLEAR is Ctrl+L.
 - **Joystick** — Right joystick emulated via mouse position over the SDL window (0–63 range). Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.

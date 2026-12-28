@@ -41,10 +41,37 @@ static bool insert_cart(size_t size, int b0, int b1) {
 /* Enable the CART interrupt as BASIC does, then run one frame */
 static bool cart_raises_firq(void) {
     bus_write8(&bus, 0xFF23, 0x37);
-    cpu.cycles += COCO_CYCLES_PER_FRAME;
+    coco.half_cycles += COCO_CYCLES_PER_FRAME * 2;
     coco_tick(&coco);
     return cpu.firq_line;
 }
+
+/* Machine time, in half cycles, to execute the instruction at this address */
+static int time_of(uint16_t addr) {
+    uint64_t before = coco.half_cycles;
+    cpu.pc = addr;
+    coco_step(&coco);
+    return (int)(coco.half_cycles - before);
+}
+
+#ifdef EMU09_SDL
+static void drop_file(const char *name) {
+    /* Not SDL_PushEvent: sdl2-compat crashes on application-made drop events */
+    sdl_display_add_drop(coco.sdl_display, SDL_strdup(name));
+}
+
+static void drop_disk(const char *name) {
+    FILE *f = fopen(name, "wb");
+    if (f) fclose(f);
+    drop_file(name);
+}
+
+static void run_frame(void) {
+    coco.half_cycles += COCO_CYCLES_PER_FRAME * 2;
+    coco_tick(&coco); /* frame boundary */
+    coco_tick(&coco); /* input and display */
+}
+#endif
 
 /* Joystick value found the way BASIC does: highest DAC level still at or below it */
 static int read_axis(void) {
@@ -133,7 +160,47 @@ void test_coco_main(void) {
     TESTEX("ROM is intact afterwards", bus_read8(&bus, 0xA000) == 0xA1);
     teardown();
 
+    SUITE("Double speed");
+    setup();
+    coco.sys_rom[0x2000] = 0x12;          /* $A000: NOP */
+    coco.sys_rom[0x2001] = 0x96;          /* $A001: LDA <$00 */
+    coco.sys_rom[0x2002] = 0x00;
+    TESTEX("Normal speed: NOP takes 2 cycles", time_of(0xA000) == 4);
+    bus_write8(&bus, 0xFFD7, 0);          /* POKE 65495,0 */
+    TESTEX("$FFD7: ROM code takes half the time", time_of(0xA000) == 2);
+    TESTEX("$FFD7: a RAM access is not sped up", time_of(0xA001) == 4 + 1);
+    bus_write8(&bus, 0xFFD9, 0);          /* POKE 65497,0 */
+    TESTEX("$FFD9: RAM is sped up too", time_of(0xA001) == 4);
+    bus_write8(&bus, 0xFFD8, 0);
+    bus_write8(&bus, 0xFFD6, 0);          /* POKE 65494,0 */
+    TESTEX("$FFD6 returns to normal speed", time_of(0xA000) == 4);
+    teardown();
+
 #ifdef EMU09_SDL
+    SUITE("Files dropped on the window");
+    setup();
+    if (coco.sdl_display) {
+        drop_disk("test_drop0.dsk");
+        drop_disk("test_drop1.DSK");
+        coco.fdc.status = FDC_STAT_BUSY;
+        run_frame();
+        TESTEX("Waits while the disk is busy", coco.fdc.drives[0].file == NULL);
+        coco.fdc.status = 0;
+        run_frame();
+        TESTEX("Two disks go in drives 0 and 1",
+               strcmp(coco.fdc.drives[0].name, "test_drop0.dsk") == 0 &&
+               strcmp(coco.fdc.drives[1].name, "test_drop1.DSK") == 0);
+        drop_file("test_drop.txt");
+        run_frame();
+        TESTEX("Other files are ignored",
+               strcmp(coco.fdc.drives[0].name, "test_drop0.dsk") == 0);
+        fdc_unmount_disk(&coco.fdc, 0);
+        fdc_unmount_disk(&coco.fdc, 1);
+        remove("test_drop0.dsk");
+        remove("test_drop1.DSK");
+    }
+    teardown();
+
     SUITE("SDL keyboard events");
     setup();
     if (coco.sdl_display) {

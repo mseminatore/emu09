@@ -30,7 +30,11 @@ typedef struct {
     cpu_t     *cpu;
     bus_t     *bus;
 
-    uint64_t   last_frame_cycles;  /* cycle count at last frame */
+    /* Machine time in half cycles: an instruction cycle takes two at normal
+     * speed and one at double speed. Video, sound and interrupts run on this,
+     * so they keep their rate when the CPU speeds up. */
+    uint64_t   half_cycles;
+    uint64_t   last_frame;         /* half_cycles at last frame */
     uint32_t   last_frame_ticks;   /* SDL ticks at last frame (for throttling) */
     bool       vdg_enabled;        /* whether to render VDG output */
     bool       refresh_pending;    /* display refresh deferred until after IRQ */
@@ -66,6 +70,8 @@ typedef struct {
 
 void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus);
 void coco_reset(coco_t *coco);
+int  coco_step(coco_t *coco);  /* execute one instruction and advance machine time;
+                                * returns CPU cycles (0 for a cassette ROM trap) */
 void coco_tick(coco_t *coco);  /* call periodically to handle frame timing */
 
 /* Load a ROM file: into the system ROM at $8000-$BFFF, or write-protected below that */

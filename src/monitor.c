@@ -167,11 +167,7 @@ static void cmd_memory(monitor_t *mon, const char *args) {
 
 static void cmd_step(monitor_t *mon) {
     /* A trapped cassette routine runs as a single step, as in cmd_go */
-    int cyc = 0;
-    if (!mon->coco || !coco_cassette_trap((coco_t *)mon->coco))
-        cyc = cpu_step(mon->cpu);
-    if (mon->coco)
-        fdc_tick(&((coco_t *)mon->coco)->fdc);
+    int cyc = mon->coco ? coco_step((coco_t *)mon->coco) : cpu_step(mon->cpu);
     char buf[64];
     disasm_instruction(mon->bus, mon->cpu->pc, buf, sizeof(buf));
     printf("[%d cycles] %04X: %s\n", cyc, mon->cpu->pc, buf);
@@ -246,15 +242,11 @@ static void cmd_go(monitor_t *mon, const char *args) {
             break;
         }
         first = false;
-        /* Check for cassette ROM traps before executing instruction */
-        if (mon->coco && coco_cassette_trap((coco_t *)mon->coco))
-            continue;
-        cpu_step(mon->cpu);
-        step_count++;
-
-        /* FDC needs per-step DRQ re-assertion for HALT-driven transfers */
         if (mon->coco)
-            fdc_tick(&((coco_t *)mon->coco)->fdc);
+            coco_step((coco_t *)mon->coco);
+        else
+            cpu_step(mon->cpu);
+        step_count++;
 
         /* Only check coco_tick every 256 steps to reduce overhead */
         if (mon->coco && (step_count & 0xFF) == 0) {
@@ -537,8 +529,10 @@ static void cmd_sam_status(monitor_t *mon) {
     printf("  Video mode (V0-V2): %d\n", sam_get_video_mode(sam));
     printf("  Video base (F0-F6): $%04X\n", sam_get_video_base(sam));
     printf("  Memory size (M0-M1): %d\n", sam_get_memory_size(sam));
-    printf("  CPU rate (R0-R1): %d\n", sam_get_cpu_rate(sam));
-    printf("  All-RAM mode (P1): %s\n", sam_get_all_ram(sam) ? "YES" : "NO");
+    static const char *const rates[] = { "normal", "double, except RAM", "double", "double" };
+    printf("  CPU rate (R0-R1): %d (%s)\n", sam_get_cpu_rate(sam),
+           rates[sam_get_cpu_rate(sam)]);
+    printf("  All-RAM mode (TY): %s\n", sam_get_all_ram(sam) ? "YES" : "NO");
 }
 
 static void cmd_pia_status(monitor_t *mon) {

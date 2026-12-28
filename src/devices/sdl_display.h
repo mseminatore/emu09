@@ -35,6 +35,12 @@ int  sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit);
    Returns false if mouse is not over the window. */
 bool sdl_display_get_mouse_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y);
 
+/* Queue a file dropped on the window. Takes ownership of an SDL-allocated name. */
+void sdl_display_add_drop(sdl_display_t *disp, char *filename);
+
+/* Take the next file dropped on the window, or NULL. Free it with SDL_free. */
+char *sdl_display_take_drop(sdl_display_t *disp);
+
 /* True while the left mouse button is held (joystick fire button) */
 bool sdl_display_get_mouse_button(sdl_display_t *disp);
 
