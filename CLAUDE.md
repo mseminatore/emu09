@@ -91,4 +91,4 @@ Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro
 - BASIC tape commands are trapped (`coco_cassette_trap`). Other software gets a tape signal made from the `.CAS` bits (`cassette_read_signal`/`cassette_write_signal`, timed in CPU cycles); only the standard 1200/2400 Hz format works.
 - Joysticks need SDL: right = mouse, left = first game controller or keys (`sdl_display_get_joysticks`); F2 swaps them.
 - SDL video is drawn line by line in `update_video()` (`coco.c`), so mid-frame mode changes show; the ANSI terminal display is drawn once per frame.
-- SG6 semigraphics is not implemented. SG8/12/24 come from text mode with a shorter SAM row (`sam_video_next_line`).
+- SG6 is text mode with GM0 set (wired to the VDG INT/EXT line). SG8/12/24 come from text mode with a shorter SAM row (`sam_video_next_line`).

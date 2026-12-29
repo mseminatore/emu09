@@ -125,6 +125,58 @@ static void test_layouts(void) {
     cleanup_test_dsk();
 }
 
+static void test_multiple_sectors(void) {
+    static bus_t bus;
+    static fdc_t fdc;
+    bus_init(&bus);
+    fdc_init(&fdc, &bus);
+    fdc_reset(&fdc);
+    fdc_set_callbacks(&fdc, NULL, test_intrq_cb, test_drq_cb);
+    create_image("", 0, 2 * 18);
+    fdc_mount_disk(&fdc, 0, TEST_DSK);
+
+    SUITE("Multiple sectors");
+    first_byte(&bus, DSKREG_DRIVE0, 1, 1);
+    bus_write8(&bus, 0xFF4A, 16);
+    test_intrq_fired = false;
+    bus_write8(&bus, 0xFF48, 0x90);       /* Read Sector, multiple */
+    bool ok = true;
+    for (int i = 0; i < 3 * 256; i++) {
+        if (!(bus_read8(&bus, 0xFF48) & FDC_STAT_DRQ) ||
+            bus_read8(&bus, 0xFF4B) != 18 + 15 + i / 256) ok = false;
+        fdc_tick(&fdc);
+    }
+    TESTEX("Reads to the end of the track", ok);
+    fdc_tick(&fdc);
+    TESTEX("Ends with Record Not Found",
+           test_intrq_fired && bus_read8(&bus, 0xFF48) == FDC_STAT_RNF);
+    TESTEX("after sector 18", bus_read8(&bus, 0xFF4A) == 19);
+
+    bus_write8(&bus, 0xFF4A, 17);
+    test_intrq_fired = false;
+    bus_write8(&bus, 0xFF48, 0xB0);       /* Write Sector, multiple */
+    for (int i = 0; i < 2 * 256; i++) {
+        bus_write8(&bus, 0xFF4B, (uint8_t)(0xA0 + i / 256));
+        fdc_tick(&fdc);
+    }
+    TESTEX("Write ends the same way",
+           test_intrq_fired && bus_read8(&bus, 0xFF48) == FDC_STAT_RNF);
+    TESTEX("Both sectors are written, others not",
+           first_byte(&bus, DSKREG_DRIVE0, 1, 16) == 33 &&
+           first_byte(&bus, DSKREG_DRIVE0, 1, 17) == 0xA0 &&
+           first_byte(&bus, DSKREG_DRIVE0, 1, 18) == 0xA1);
+
+    bus_write8(&bus, 0xFF4A, 1);
+    bus_write8(&bus, 0xFF48, 0x90);
+    for (int i = 0; i < 256 + 10; i++) bus_read8(&bus, 0xFF4B);
+    bus_write8(&bus, 0xFF48, 0xD0);       /* Force Interrupt */
+    TESTEX("Force Interrupt stops it",
+           (bus_read8(&bus, 0xFF48) & (FDC_STAT_BUSY | FDC_STAT_DRQ)) == 0 &&
+           bus_read8(&bus, 0xFF4A) == 2);
+    fdc_unmount_disk(&fdc, 0);
+    cleanup_test_dsk();
+}
+
 void test_fdc_main(void) {
     MODULE("FDC");
 
@@ -410,4 +462,5 @@ void test_fdc_main(void) {
     remove("test_fdc1.dsk");
 
     test_layouts();
+    test_multiple_sectors();
 }

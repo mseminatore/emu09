@@ -281,8 +281,12 @@ void sdl_display_shutdown(sdl_display_t *disp) {
     SDL_Quit();
 }
 
-/* One scan line of text and semigraphics-4 blocks */
-static void draw_text_line(uint32_t *out, const uint8_t *data, int glyph_row, bool css) {
+/* One scan line of text and semigraphics blocks. The CoCo ties the VDG's INT/EXT
+ * line to GM0, which turns the blocks from SG4 into SG6. Characters should then
+ * come from an external ROM, but the CoCo has none; keep showing the usual ones. */
+static void draw_text_line(uint32_t *out, const uint8_t *data, int glyph_row, vdg_mode_t mode) {
+    bool css = mode.css;
+    bool sg6 = (mode.gm & 1) != 0;
     uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;
     uint32_t bg = css ? COLOR_BG_CSS1 : COLOR_BG_CSS0;
 
@@ -290,7 +294,15 @@ static void draw_text_line(uint32_t *out, const uint8_t *data, int glyph_row, bo
         uint8_t byte = data[col];
         uint32_t on = fg, off = bg;
         uint8_t bits;
-        if (byte & 0x80) {
+        if ((byte & 0x80) && sg6) {
+            /* Bits 5-0: left and right of the top, middle and bottom third */
+            uint8_t pair = byte >> (4 - glyph_row / (COCO_CHAR_H / 3) * 2);
+            bits = (uint8_t)(((pair & 2) ? 0xF0 : 0) | ((pair & 1) ? 0x0F : 0));
+            /* Bit 7 is both the block marker and the high color bit, so only two
+             * of the four colors in each set can be had */
+            on = sg4_colors[(css ? 4 : 0) + (byte >> 6)];
+            off = 0xFF000000;
+        } else if (byte & 0x80) {
             /* Bits 3-0: top left, top right, bottom left, bottom right */
             uint8_t halves = (glyph_row < COCO_CHAR_H / 2) ? byte >> 2 : byte;
             bits = (uint8_t)(((halves & 2) ? 0xF0 : 0) | ((halves & 1) ? 0x0F : 0));
@@ -345,7 +357,7 @@ void sdl_display_draw_line(sdl_display_t *disp, int line, const uint8_t *data,
     if (mode.graphics)
         draw_graphics_line(out, data, mode);
     else
-        draw_text_line(out, data, line % COCO_CHAR_H, mode.css);
+        draw_text_line(out, data, line % COCO_CHAR_H, mode);
 }
 
 const uint32_t *sdl_display_get_pixels(const sdl_display_t *disp) {

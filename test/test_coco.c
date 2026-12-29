@@ -245,6 +245,29 @@ void test_coco_main(void) {
 #endif
     teardown();
 
+#ifdef EMU09_SDL
+    setup_video();
+    if (coco.sdl_display) {
+        const uint32_t *pixels = sdl_display_get_pixels(coco.sdl_display);
+        bus_write8(&bus, 0xFF22, 0x10);     /* SG6 */
+        bus.ram[0x0400] = 0x80 | 0x26;      /* top left, middle right, bottom left: blue */
+        bus.ram[0x0401] = 0xC0 | 0x3F;      /* all: red */
+        run_lines(COCO_LINES_PER_FRAME);
+        uint32_t blue = pixels[0], red = pixels[8], black = pixels[4];
+        bool ok = blue != black && red != black && red != blue;
+        static const char shape[] = "#..##.";
+        for (int y = 0; y < 12; y++)
+            for (int x = 0; x < 8; x++)
+                if (pixels[y * COCO_SCREEN_W + x] != (shape[y / 4 * 2 + x / 4] == '#' ? blue : black))
+                    ok = false;
+        TESTEX("SG6 blocks have 2 by 3 parts", ok);
+        bus_write8(&bus, 0xFF22, 0x18);
+        run_lines(COCO_LINES_PER_FRAME);
+        TESTEX("The other color set changes them", pixels[0] != blue && pixels[8] != red);
+    }
+    teardown();
+#endif
+
     SUITE("Cartridge");
     setup();
     coco.sys_rom[0x3FFE] = 0xA0;

@@ -318,6 +318,26 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
     }
 }
 
+/* After a whole sector: true if a multiple-sector command goes on with the next
+ * one. It only ends when the sector number isn't on the track (which sets the
+ * Record Not Found status) or by a Force Interrupt command. */
+static bool fdc_next_sector(fdc_t *fdc) {
+    uint8_t type = fdc->command & 0xE0;
+    if ((type != 0x80 && type != 0xA0) || !(fdc->command & 0x10))
+        return false;
+
+    fdc->sector++;
+    fdc_drive_t *drv = fdc_active_drive(fdc);
+    if (!drv || !fdc_find_sector(fdc, drv)) {
+        fdc->status |= FDC_STAT_RNF;
+        return false;
+    }
+    if (!fdc->writing)
+        fdc_read_image(drv, fdc->buf);
+    fdc->buf_pos = 0;
+    return true;
+}
+
 /* ---- Bus device callbacks ---- */
 
 static uint8_t fdc_device_read(void *ctx, uint16_t addr) {
@@ -342,7 +362,7 @@ static uint8_t fdc_device_read(void *ctx, uint16_t addr) {
             fdc->unread_steps = 0;
             uint8_t val = fdc->data;
             fdc->buf_pos++;
-            if (fdc->buf_pos < fdc->buf_len) {
+            if (fdc->buf_pos < fdc->buf_len || fdc_next_sector(fdc)) {
                 fdc->data = fdc->buf[fdc->buf_pos];
                 /* Clear DRQ (unhalt CPU), schedule re-assert on next tick */
                 fdc_set_drq(fdc, false);
@@ -433,6 +453,11 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
                 fdc_drive_t *drv = fdc_active_drive(fdc);
                 if (!drv || !fdc_find_sector(fdc, drv) || !fdc_write_image(drv, fdc->buf))
                     fdc->status |= FDC_STAT_WRITE_FAULT;
+                else if (fdc_next_sector(fdc)) {
+                    fdc_set_drq(fdc, false);
+                    fdc->drq_pending = true;
+                    break;
+                }
                 fdc->buf_len = 0;
                 fdc->status &= ~FDC_STAT_BUSY;
                 fdc_set_drq(fdc, false);
