@@ -16,8 +16,10 @@
  *   $FF4A     WD1793 Sector register
  *   $FF4B     WD1793 Data register
  *
- * Backing store: .DSK file in JVC format (raw sectors, no header)
- *   35 tracks × 18 sectors × 256 bytes = 161,280 bytes
+ * Backing store: .DSK file in JVC format: 256-byte sectors, track by track, with
+ * both sides of a track together. Usually 35 tracks × 18 sectors, 161,280 bytes.
+ * An optional header of 1-5 bytes gives: sectors per track, sides, sector size
+ * code, first sector number, and whether sectors have an attribute byte.
  */
 
 #define FDC_SECTORS_PER_TRACK  18
@@ -42,7 +44,7 @@
 
 /* DSKREG ($FF40) bits */
 #define DSKREG_HALT_ENABLE  0x80
-#define DSKREG_DRIVE3       0x40
+#define DSKREG_DRIVE3       0x40  /* with another drive selected: side 1 */
 #define DSKREG_DENSITY      0x20  /* also NMI enable */
 #define DSKREG_NMI_ENABLE   0x20
 #define DSKREG_WRITE_PRECOMP 0x10
@@ -59,8 +61,12 @@ typedef struct {
     FILE    *file;           /* NULL if the drive is empty */
     char     name[256];
     int      num_tracks;
+    int      num_sides;
+    int      sectors;        /* per track */
+    int      first_sector;   /* number of the first sector on a track */
+    int      data_offset;    /* length of the image's header */
     int      head;           /* track the head is on; the track register can differ */
-    int      next_id;        /* sector whose ID passes the head next (0-17) */
+    int      next_id;        /* index of the sector whose ID passes the head next */
     bool     write_protect;
 } fdc_drive_t;
 
@@ -96,6 +102,7 @@ typedef struct {
      * -1 means no drive was selected. */
     fdc_drive_t drives[FDC_NUM_DRIVES];
     int      cur_drive;
+    int      cur_side;       /* latched in the same way */
 
     /* Interrupt/DMA callbacks */
     fdc_intrq_fn intrq_callback;

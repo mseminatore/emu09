@@ -41,18 +41,24 @@ static fdc_drive_t *fdc_active_drive(fdc_t *fdc) {
     return &fdc->drives[fdc->cur_drive];
 }
 
+/* Whether there is a formatted track under the head */
+static bool fdc_on_track(const fdc_t *fdc, const fdc_drive_t *drv) {
+    return drv->head < drv->num_tracks && fdc->cur_side < drv->num_sides;
+}
+
 /* Position the image at a sector of the track under the head */
-static bool fdc_seek_to_sector(fdc_drive_t *drv, int sector) {
-    if (sector < 1 || sector > FDC_SECTORS_PER_TRACK) return false;
-    if (drv->head >= drv->num_tracks) return false;
-    long index = (long)drv->head * FDC_SECTORS_PER_TRACK + (sector - 1);
-    return fseek(drv->file, index * FDC_BYTES_PER_SECTOR, SEEK_SET) == 0;
+static bool fdc_seek_to_sector(fdc_t *fdc, fdc_drive_t *drv, int sector) {
+    int index = sector - drv->first_sector;
+    if (index < 0 || index >= drv->sectors || !fdc_on_track(fdc, drv)) return false;
+    long track = (long)drv->head * drv->num_sides + fdc->cur_side;
+    return fseek(drv->file, drv->data_offset +
+                 (track * drv->sectors + index) * FDC_BYTES_PER_SECTOR, SEEK_SET) == 0;
 }
 
 /* The controller finds a sector by comparing its registers with the sector IDs,
  * so the track register has to match the track under the head */
 static bool fdc_find_sector(fdc_t *fdc, fdc_drive_t *drv) {
-    return fdc->track == drv->head && fdc_seek_to_sector(drv, fdc->sector);
+    return fdc->track == drv->head && fdc_seek_to_sector(fdc, drv, fdc->sector);
 }
 
 /* Read a sector from the .DSK file, which must be positioned at it */
@@ -114,12 +120,12 @@ static uint8_t *put_crc(uint8_t *p, const uint8_t *start) {
 
 /* Append a sector ID field: sync, mark, track, side, sector, size, CRC */
 #define ID_FIELD_BYTES 10
-static uint8_t *put_id_field(uint8_t *p, int track, int sector) {
+static uint8_t *put_id_field(uint8_t *p, int track, int side, int sector) {
     uint8_t *start = p;
     p = put_bytes(p, 3, 0xA1);
     *p++ = 0xFE;
     *p++ = (uint8_t)track;
-    *p++ = 0;                /* side */
+    *p++ = (uint8_t)side;
     *p++ = (uint8_t)sector;
     *p++ = 1;                /* 256 bytes */
     return put_crc(p, start);
@@ -193,13 +199,13 @@ static void fdc_cmd_read_sector(fdc_t *fdc) {
  * walks around the track. */
 static void fdc_cmd_read_address(fdc_t *fdc) {
     fdc_drive_t *drv = fdc_active_drive(fdc);
-    if (!drv || drv->head >= drv->num_tracks) {
+    if (!drv || !fdc_on_track(fdc, drv)) {
         fdc_fail(fdc, FDC_STAT_RNF);
         return;
     }
     uint8_t field[ID_FIELD_BYTES];
-    put_id_field(field, drv->head, drv->next_id + 1);
-    drv->next_id = (drv->next_id + 1) % FDC_SECTORS_PER_TRACK;
+    put_id_field(field, drv->head, fdc->cur_side, drv->first_sector + drv->next_id);
+    drv->next_id = (drv->next_id + 1) % drv->sectors;
 
     memcpy(fdc->buf, field + 4, 6);      /* without sync and mark */
     fdc->sector = (uint8_t)drv->head;    /* the chip puts the track here */
@@ -215,11 +221,12 @@ static void fdc_cmd_read_track(fdc_t *fdc) {
         return;
     }
     uint8_t *p = put_bytes(fdc->buf, 32, 0x4E);
-    for (int sector = 1; sector <= FDC_SECTORS_PER_TRACK; sector++) {
-        if (!fdc_seek_to_sector(drv, sector))
-            break; /* past the end of the image: unformatted */
+    for (int i = 0; i < drv->sectors; i++) {
+        int sector = drv->first_sector + i;
+        if (!fdc_seek_to_sector(fdc, drv, sector))
+            break; /* not in the image: unformatted */
         p = put_bytes(p, 8, 0x00);
-        p = put_id_field(p, drv->head, sector);
+        p = put_id_field(p, drv->head, fdc->cur_side, sector);
         p = put_bytes(p, 22, 0x4E);
         p = put_bytes(p, 12, 0x00);
 
@@ -270,6 +277,8 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
     fdc->drq_pending = false;
     fdc->completion_delay = 0;
     fdc->cur_drive = fdc_selected_drive(fdc);
+    /* The drive 3 line doubles as side select for the other drives */
+    fdc->cur_side = fdc->cur_drive != 3 && (fdc->dskreg & DSKREG_DRIVE3) ? 1 : 0;
 
     uint8_t type = cmd & 0xF0;
 
@@ -400,7 +409,7 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
                 fdc->buf[fdc->wt_count++] = val;
                 if (fdc->wt_count >= FDC_BYTES_PER_SECTOR) {
                     fdc_drive_t *drv = fdc_active_drive(fdc);
-                    if (drv && fdc_seek_to_sector(drv, fdc->wt_sector_id))
+                    if (drv && fdc_seek_to_sector(fdc, drv, fdc->wt_sector_id))
                         fdc_write_image(drv, fdc->buf);
                     fdc->wt_state = WT_IDLE;
                 }
@@ -465,6 +474,62 @@ void fdc_reset(fdc_t *fdc) {
         fdc->drives[i].head = 0;
 }
 
+/* OS-9 disks describe themselves in their first sector */
+static bool is_double_sided_os9(const uint8_t *sector, long total_sectors) {
+    long os9_total = ((long)sector[0] << 16) | (sector[1] << 8) | sector[2];
+    return os9_total == total_sectors && sector[3] == FDC_SECTORS_PER_TRACK &&
+           (sector[16] & 0x01);
+}
+
+/* Work out the layout of an image from its header and size. Prints an error and
+ * returns false if it can't be used. */
+static bool read_layout(fdc_drive_t *drv, const char *filename) {
+    uint8_t start[FDC_BYTES_PER_SECTOR] = {0};
+    fseek(drv->file, 0, SEEK_END);
+    long size = ftell(drv->file);
+    fseek(drv->file, 0, SEEK_SET);
+    size_t got = fread(start, 1, sizeof(start), drv->file);
+
+    drv->num_sides = 1;
+    drv->sectors = FDC_SECTORS_PER_TRACK;
+    drv->first_sector = 1;
+    drv->data_offset = 0;
+
+    /* Sectors are 256 bytes, so what is left over is the header. A larger rest
+     * is an incomplete last sector instead. */
+    int header = (int)(size % FDC_BYTES_PER_SECTOR);
+    if (header >= 1 && header <= 5) {
+        int size_code = header > 2 ? start[2] : 1;
+        bool attributes = header > 4 && start[4] != 0;
+        drv->data_offset = header;
+        drv->sectors = start[0];
+        if (header > 1) drv->num_sides = start[1];
+        if (header > 3) drv->first_sector = start[3];
+        if (drv->sectors < 1 || drv->sectors > FDC_SECTORS_PER_TRACK ||
+            drv->num_sides < 1 || drv->num_sides > 2 || size_code != 1 || attributes) {
+            fprintf(stderr, "FDC: '%s' has an unsupported layout (%d sectors per track, "
+                    "%d sides, %d-byte sectors%s)\n", filename, drv->sectors, drv->num_sides,
+                    128 << (size_code & 3), attributes ? " with attributes" : "");
+            return false;
+        }
+    }
+
+    long data = size - drv->data_offset;
+    long track_bytes = (long)drv->sectors * FDC_BYTES_PER_SECTOR;
+    long tracks = (data + track_bytes - 1) / track_bytes;
+    /* Without a header, more tracks than any drive has must be two sides */
+    if (drv->data_offset == 0 &&
+        (tracks > FDC_MAX_TRACKS + 8 ||
+         (got == sizeof(start) && is_double_sided_os9(start, data / FDC_BYTES_PER_SECTOR))))
+        drv->num_sides = 2;
+    tracks = (tracks + drv->num_sides - 1) / drv->num_sides;
+
+    if (tracks < 1) tracks = 35; /* blank */
+    if (tracks > FDC_MAX_TRACKS) tracks = FDC_MAX_TRACKS;
+    drv->num_tracks = (int)tracks;
+    return true;
+}
+
 bool fdc_mount_disk(fdc_t *fdc, int drive, const char *filename) {
     if (drive < 0 || drive >= FDC_NUM_DRIVES)
         return false;
@@ -482,24 +547,23 @@ bool fdc_mount_disk(fdc_t *fdc, int drive, const char *filename) {
         write_protect = true;
     }
 
+    fdc_drive_t image = {0};
+    image.file = file;
+    if (!read_layout(&image, filename)) {
+        fclose(file);
+        return false;
+    }
+
     fdc_unmount_disk(fdc, drive);
     fdc_drive_t *drv = &fdc->drives[drive];
-    drv->file = file;
+    image.head = drv->head; /* changing the disk doesn't move the head */
+    *drv = image;
     drv->write_protect = write_protect;
     snprintf(drv->name, sizeof(drv->name), "%s", filename);
 
-    /* Determine number of tracks from file size */
-    fseek(drv->file, 0, SEEK_END);
-    long size = ftell(drv->file);
-    fseek(drv->file, 0, SEEK_SET);
-
-    int bytes_per_track = FDC_SECTORS_PER_TRACK * FDC_BYTES_PER_SECTOR;
-    drv->num_tracks = (int)(size / bytes_per_track);
-    if (drv->num_tracks < 1) drv->num_tracks = 35;
-    if (drv->num_tracks > FDC_MAX_TRACKS) drv->num_tracks = FDC_MAX_TRACKS;
-
-    printf("Disk mounted in drive %d: '%s' (%d tracks%s)\n", drive, filename,
-           drv->num_tracks, drv->write_protect ? ", read-only" : "");
+    printf("Disk mounted in drive %d: '%s' (%d tracks%s%s)\n", drive, filename,
+           drv->num_tracks, drv->num_sides == 2 ? ", double-sided" : "",
+           drv->write_protect ? ", read-only" : "");
     return true;
 }
 

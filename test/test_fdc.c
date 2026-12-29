@@ -38,6 +38,93 @@ static void cleanup_test_dsk(void) {
     remove(TEST_DSK);
 }
 
+/* Write an image whose sectors are filled with their index in the file */
+static void create_image(const char *header, int header_len, int sectors) {
+    FILE *f = fopen(TEST_DSK, "wb");
+    if (!f) return;
+    fwrite(header, 1, (size_t)header_len, f);
+    for (int i = 0; i < sectors * 256; i++)
+        fputc((i / 256) & 0xFF, f);
+    fclose(f);
+}
+
+/* First byte of a sector, or -1 on error */
+static int first_byte(bus_t *bus, uint8_t dskreg, uint8_t track, uint8_t sector) {
+    bus_write8(bus, 0xFF40, dskreg);
+    bus_write8(bus, 0xFF48, 0x00);        /* Restore */
+    bus_write8(bus, 0xFF4B, track);
+    bus_write8(bus, 0xFF48, 0x10);        /* Seek */
+    bus_write8(bus, 0xFF4A, sector);
+    bus_write8(bus, 0xFF48, 0x80);        /* Read Sector */
+    if (bus_read8(bus, 0xFF48) & FDC_STAT_RNF) return -1;
+    return bus_read8(bus, 0xFF4B);
+}
+
+static void test_layouts(void) {
+    static bus_t bus;
+    static fdc_t fdc;
+    const uint8_t side0 = DSKREG_DRIVE0, side1 = DSKREG_DRIVE0 | DSKREG_DRIVE3;
+    bus_init(&bus);
+    fdc_init(&fdc, &bus);
+    fdc_reset(&fdc);
+
+    SUITE("Disk image layouts");
+    create_image("\x12\x01", 2, 35 * 18);
+    TESTEX("Header is recognized", fdc_mount_disk(&fdc, 0, TEST_DSK) &&
+           fdc.drives[0].num_tracks == 35 && fdc.drives[0].data_offset == 2);
+    TESTEX("and skipped", first_byte(&bus, side0, 2, 3) == 2 * 18 + 2);
+    TESTEX("Single-sided disk has no side 1", first_byte(&bus, side1, 0, 1) == -1);
+
+    create_image("\x12\x02", 2, 3 * 2 * 18);
+    fdc_mount_disk(&fdc, 0, TEST_DSK);
+    TESTEX("Side 0 of a double-sided disk", first_byte(&bus, side0, 1, 1) == 36);
+    TESTEX("Side 1 of a double-sided disk", first_byte(&bus, side1, 1, 1) == 54);
+    bus_write8(&bus, 0xFF48, 0xC0);       /* Read Address */
+    bus_read8(&bus, 0xFF4B);
+    TESTEX("Read Address reports side 1", bus_read8(&bus, 0xFF4B) == 1);
+    bus_write8(&bus, 0xFF4A, 2);
+    bus_write8(&bus, 0xFF48, 0xA0);       /* Write Sector */
+    for (int i = 0; i < 256; i++) bus_write8(&bus, 0xFF4B, 0xEE);
+    TESTEX("Writing side 1 leaves side 0 alone",
+           first_byte(&bus, side1, 1, 2) == 0xEE && first_byte(&bus, side0, 1, 2) == 37);
+
+    create_image("\x0A\x01\x01\x00", 4, 4 * 10);
+    fdc_mount_disk(&fdc, 0, TEST_DSK);
+    TESTEX("10 sectors numbered from 0", first_byte(&bus, side0, 1, 0) == 10 &&
+           first_byte(&bus, side0, 1, 9) == 19 && first_byte(&bus, side0, 1, 10) == -1);
+
+    create_image("\x12\x01\x02", 3, 18);
+    TESTEX("Unsupported sector size is refused", !fdc_mount_disk(&fdc, 0, TEST_DSK));
+    TESTEX("and the old disk stays in", fdc.drives[0].file != NULL && fdc.drives[0].sectors == 10);
+
+    create_image("", 0, 80 * 18);
+    fdc_mount_disk(&fdc, 0, TEST_DSK);
+    TESTEX("360K without a header is 80 tracks on one side",
+           fdc.drives[0].num_tracks == 80 && fdc.drives[0].num_sides == 1);
+    {
+        FILE *f = fopen(TEST_DSK, "r+b"); /* as OS-9 formats it: 1440 sectors, 18 per track */
+        if (f) {
+            fwrite("\x00\x05\xA0\x12", 1, 4, f);
+            fseek(f, 16, SEEK_SET);
+            fputc(0x03, f);
+            fclose(f);
+        }
+    }
+    fdc_mount_disk(&fdc, 0, TEST_DSK);
+    TESTEX("unless OS-9 says it is 40 on two",
+           fdc.drives[0].num_tracks == 40 && fdc.drives[0].num_sides == 2);
+    create_image("", 0, 160 * 18);
+    fdc_mount_disk(&fdc, 0, TEST_DSK);
+    TESTEX("720K is 80 tracks on two sides",
+           fdc.drives[0].num_tracks == 80 && fdc.drives[0].num_sides == 2);
+
+    fdc_mount_disk(&fdc, 3, TEST_DSK);
+    TESTEX("Drive 3 still works alone", first_byte(&bus, DSKREG_DRIVE3, 0, 5) == 4);
+    fdc_unmount_disk(&fdc, 0);
+    fdc_unmount_disk(&fdc, 3);
+    cleanup_test_dsk();
+}
+
 void test_fdc_main(void) {
     MODULE("FDC");
 
@@ -321,4 +408,6 @@ void test_fdc_main(void) {
     fdc_unmount_disk(&fdc, 1);
     cleanup_test_dsk();
     remove("test_fdc1.dsk");
+
+    test_layouts();
 }

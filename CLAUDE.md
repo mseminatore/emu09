@@ -72,7 +72,7 @@ src/
     ├── sound.h/.c       SDL2 audio output (44.1kHz); stubs without EMU09_SDL. Sources are mixed in `update_sound()` (`coco.c`)
     ├── keyboard.h/.c    CoCo 8x7 keyboard matrix
     ├── cassette.h/.c    .CAS tape image: whole blocks for the ROM traps, or as a tape signal
-    └── fdc.h/.c         WD1793 floppy disk controller + DSKREG latch, JVC-format .DSK backing store
+    └── fdc.h/.c         WD1793 floppy disk controller + DSKREG latch, JVC-format .DSK backing store (`read_layout()` works out sides, tracks and header)
 
 test/
 ├── testy/            Vendored test framework (github.com/mseminatore/testy)
