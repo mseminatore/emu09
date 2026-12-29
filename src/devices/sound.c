@@ -1,9 +1,11 @@
+#include <stddef.h>
 #include "sound.h"
 
 #ifdef EMU09_SDL
 #include <SDL.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 struct sound {
     SDL_AudioDeviceID dev;
@@ -20,25 +22,34 @@ struct sound {
 /* CPU cycles per audio sample: 895000 / 44100 ≈ 20.29 */
 #define CYCLES_PER_SAMPLE_X256  ((895000 * 256) / SOUND_SAMPLE_RATE)
 
-/* SDL audio callback — pull samples from ring buffer */
+int sound_read(sound_t *snd, int16_t *out, int samples) {
+    int n = 0;
+    for (; n < samples && snd->count > 0; n++) {
+        out[n] = snd->buffer[snd->read_pos];
+        snd->read_pos = (snd->read_pos + 1) % SOUND_BUFFER_SIZE;
+        snd->count--;
+    }
+    return n;
+}
+
+/* SDL audio callback */
 static void audio_callback(void *userdata, Uint8 *stream, int len) {
     sound_t *snd = (sound_t *)userdata;
     int16_t *out = (int16_t *)stream;
     int samples = len / (int)sizeof(int16_t);
 
-    for (int i = 0; i < samples; i++) {
-        if (snd->count > 0) {
-            snd->last_played = snd->buffer[snd->read_pos];
-            out[i] = snd->last_played;
-            snd->read_pos = (snd->read_pos + 1) % SOUND_BUFFER_SIZE;
-            snd->count--;
-        } else {
-            /* Hold last sample to avoid pop from abrupt transition to 0.
-             * This happens when the main loop stalls (e.g. title bar click
-             * on Windows enters a modal loop, blocking sample generation). */
-            out[i] = snd->last_played;
-        }
-    }
+    int n = sound_read(snd, out, samples);
+    if (n > 0)
+        snd->last_played = out[n - 1];
+    /* Hold last sample to avoid pop from abrupt transition to 0.
+     * This happens when the main loop stalls (e.g. title bar click
+     * on Windows enters a modal loop, blocking sample generation). */
+    for (; n < samples; n++)
+        out[n] = snd->last_played;
+}
+
+sound_t *sound_create(void) {
+    return (sound_t *)calloc(1, sizeof(sound_t));
 }
 
 sound_t *sound_init(void) {
@@ -49,7 +60,7 @@ sound_t *sound_init(void) {
         }
     }
 
-    sound_t *snd = (sound_t *)calloc(1, sizeof(sound_t));
+    sound_t *snd = sound_create();
     if (!snd) return NULL;
 
     SDL_AudioSpec want, have;
@@ -72,14 +83,12 @@ sound_t *sound_init(void) {
     return snd;
 }
 
-void sound_update_dac(sound_t *snd, uint8_t dac6, uint64_t cpu_cycles) {
+void sound_set_level(sound_t *snd, uint8_t level, uint64_t cpu_cycles) {
     if (!snd) return;
     /* Flush pending samples at the OLD level up to this cycle, so the
      * transition is captured at the right moment in the audio stream. */
     sound_flush(snd, cpu_cycles);
-    /* Update unconditionally — sample-accurate timing limits joystick
-     * polling noise to 1-2 samples per occurrence (inaudible). */
-    snd->current_sample = (int16_t)(((int)dac6 - 32) * 512);
+    snd->current_sample = (int16_t)(((int)level - 32) * 512);
 }
 
 void sound_flush(sound_t *snd, uint64_t cpu_cycles) {
@@ -122,7 +131,8 @@ void sound_flush(sound_t *snd, uint64_t cpu_cycles) {
 
 void sound_shutdown(sound_t *snd) {
     if (!snd) return;
-    SDL_CloseAudioDevice(snd->dev);
+    if (snd->dev)
+        SDL_CloseAudioDevice(snd->dev);
     free(snd);
 }
 
@@ -130,9 +140,14 @@ void sound_shutdown(sound_t *snd) {
 
 /* Stubs when SDL is not available */
 struct sound { int dummy; };
+sound_t *sound_create(void) { return NULL; }
 sound_t *sound_init(void) { return NULL; }
-void sound_update_dac(sound_t *snd, uint8_t dac6, uint64_t cpu_cycles) {
-    (void)snd; (void)dac6; (void)cpu_cycles;
+int sound_read(sound_t *snd, int16_t *out, int samples) {
+    (void)snd; (void)out; (void)samples;
+    return 0;
+}
+void sound_set_level(sound_t *snd, uint8_t level, uint64_t cpu_cycles) {
+    (void)snd; (void)level; (void)cpu_cycles;
 }
 void sound_flush(sound_t *snd, uint64_t cpu_cycles) {
     (void)snd; (void)cpu_cycles;

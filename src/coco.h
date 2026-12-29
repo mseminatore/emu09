@@ -10,10 +10,10 @@
 #include "devices/keyboard.h"
 #include "devices/fdc.h"
 #include "devices/cassette.h"
+#include "devices/sound.h"
 
 #ifdef EMU09_SDL
 #include "devices/sdl_display.h"
-#include "devices/sound.h"
 #endif
 
 /* CoCo timing: 6809E at 0.895 MHz. The video signal has 262 lines of 57 CPU
@@ -69,12 +69,14 @@ typedef struct {
     /* Floppy disk controller */
     fdc_t      fdc;                /* WD1793 FDC + DSKREG */
 
-    /* Cassette I/O (.CAS file via ROM trapping) */
+    /* Cassette (.CAS file, through ROM traps or the tape signal) */
     cassette_t cassette;
+
+    sound_t   *sound;              /* audio output; NULL without SDL */
+    uint8_t    sound_dac;          /* DAC level on the sound line (0-63) */
 
 #ifdef EMU09_SDL
     sdl_display_t *sdl_display;    /* SDL2 display window */
-    sound_t       *sound;          /* SDL2 audio output */
     bool       sdl_quit;           /* SDL window close requested */
 #endif
 } coco_t;

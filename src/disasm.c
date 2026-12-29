@@ -155,13 +155,14 @@ int disasm_instruction(bus_t *bus, uint16_t addr, char *buf, int buf_size) {
         int mode_bits = (op2 & 0x30) >> 4;
 
         /* Determine mnemonic for page 2 */
-        if (op_lo == 0x03) mn = "CMPD";
-        else if (op_lo == 0x0C) mn = "CMPY";
+        if (op2 == 0x3F) { snprintf(buf, buf_size, "SWI2"); return 2; }
+        else if (op2 < 0x80 || op2 == 0x8F || op2 == 0xCF) mn = NULL;
+        else if (op_lo == 0x03 && op2 < 0xC0) mn = "CMPD";
+        else if (op_lo == 0x0C && op2 < 0xC0) mn = "CMPY";
         else if (op_lo == 0x0E && op2 < 0xC0) mn = "LDY";
         else if (op_lo == 0x0F && op2 < 0xC0) mn = "STY";
         else if (op2 == 0xCE || op2 == 0xDE || op2 == 0xEE || op2 == 0xFE) { mn = "LDS"; }
-        else if (op2 == 0xCF || op2 == 0xDF || op2 == 0xEF || op2 == 0xFF) { mn = "STS"; }
-        else if (op2 == 0x3F) { snprintf(buf, buf_size, "SWI2"); return 2; }
+        else if (op2 == 0xDF || op2 == 0xEF || op2 == 0xFF) { mn = "STS"; }
 
         if (mn) {
             /* Re-derive mode_bits correctly */
@@ -210,8 +211,8 @@ int disasm_instruction(bus_t *bus, uint16_t addr, char *buf, int buf_size) {
         bytes = 2;
 
         const char *mn = NULL;
-        if ((op2 & 0x0F) == 0x03) mn = "CMPU";
-        else if ((op2 & 0x0F) == 0x0C) mn = "CMPS";
+        if ((op2 & 0xCF) == 0x83) mn = "CMPU";
+        else if ((op2 & 0xCF) == 0x8C) mn = "CMPS";
         else if (op2 == 0x3F) { snprintf(buf, buf_size, "SWI3"); return 2; }
 
         if (mn) {
@@ -240,11 +241,21 @@ int disasm_instruction(bus_t *bus, uint16_t addr, char *buf, int buf_size) {
 
     /* ---- Page 0 ---- */
 
+    /* Stores have no immediate mode. The CPU skips one byte for these. */
+    if (opcode == 0x87 || opcode == 0x8F || opcode == 0xC7 || opcode == 0xCD || opcode == 0xCF) {
+        snprintf(buf, buf_size, "???  ($%02X)", opcode);
+        return 1;
+    }
+
     /* 0x00-0x0F: direct unary ops */
     if (opcode <= 0x0F) {
         if (opcode == 0x0E) { /* JMP */
             snprintf(buf, buf_size, "%-6s$%02X", "JMP", bus_read8(bus, (uint16_t)(addr + 1)));
             return 2;
+        }
+        if (mnemonics_00[opcode][0] == '?') {
+            snprintf(buf, buf_size, "???  ($%02X)", opcode);
+            return 1;
         }
         pos = snprintf(buf, buf_size, "%-6s$%02X", mnemonics_00[opcode], bus_read8(bus, (uint16_t)(addr + 1)));
         (void)pos;
@@ -345,7 +356,7 @@ int disasm_instruction(bus_t *bus, uint16_t addr, char *buf, int buf_size) {
     /* 0x40-0x4F: inherent A */
     if (opcode >= 0x40 && opcode <= 0x4F) {
         int idx = opcode - 0x40;
-        if (idx < 16 && mnemonics_00[idx][0] != '?')
+        if (idx != 0x0E && mnemonics_00[idx][0] != '?') /* no JMP */
             snprintf(buf, buf_size, "%sA", mnemonics_00[idx]);
         else
             snprintf(buf, buf_size, "???  ($%02X)", opcode);
@@ -355,7 +366,7 @@ int disasm_instruction(bus_t *bus, uint16_t addr, char *buf, int buf_size) {
     /* 0x50-0x5F: inherent B */
     if (opcode >= 0x50 && opcode <= 0x5F) {
         int idx = opcode - 0x50;
-        if (idx < 16 && mnemonics_00[idx][0] != '?')
+        if (idx != 0x0E && mnemonics_00[idx][0] != '?') /* no JMP */
             snprintf(buf, buf_size, "%sB", mnemonics_00[idx]);
         else
             snprintf(buf, buf_size, "???  ($%02X)", opcode);
@@ -379,8 +390,10 @@ int disasm_instruction(bus_t *bus, uint16_t addr, char *buf, int buf_size) {
         int idx = opcode - 0x70;
         if (idx < 16 && mnemonics_00[idx][0] != '?')
             snprintf(buf, buf_size, "%-6s$%04X", mnemonics_00[idx], bus_read16(bus, (uint16_t)(addr + 1)));
-        else
+        else {
             snprintf(buf, buf_size, "???  ($%02X)", opcode);
+            return 1;
+        }
         return 3;
     }
 

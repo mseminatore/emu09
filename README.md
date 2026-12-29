@@ -260,7 +260,7 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 - **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text, SG4 semigraphics, and all 8 graphics modes (CG1-CG6, RG1-RG6) in a dedicated 768×576 pixel window (256×192 native, 3× scaled). Falls back to ANSI terminal rendering when SDL2 is unavailable.
 - **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), CLEAR (Home or Tab), SHIFT, and SHIFT+0 upper/lower case (Caps Lock) are supported. In the terminal fallback, BREAK is Ctrl+B and CLEAR is Ctrl+L.
 - **Joysticks** (SDL2 only) — The right joystick is the mouse position over the window, with the left mouse button as fire. The left joystick is the first game controller (left stick or D-pad; A, B, X or Y is fire), which can be plugged in at any time. Without a controller, use the numeric keypad (8/4/6/2 and diagonals, 0 or 5 is fire), or press F1 to switch the arrow keys and Alt (Option) between typing and moving the left joystick. **F2** swaps the two joysticks, so that a controller can play games that read the right one. Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
-- **Sound** — 6-bit DAC via PIA1 Port A at 44.1kHz sample rate with SDL2 audio output.
+- **Sound** — 6-bit DAC (PIA1 Port A) and single-bit sound (PIA1 PB1) at 44.1kHz sample rate with SDL2 audio output. As on real hardware, the DAC is only heard while sound is enabled (PIA1 CB2) and the selector is on the DAC.
 - **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. Program Paks start automatically through the CART interrupt (PIA1 CB1 → FIRQ), as on real hardware. Disk BASIC is started by Extended BASIC, which looks for its `DK` signature. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges).
 - **WD1793 Floppy Disk Controller** — Emulates the CoCo disk controller at `$FF40-$FF4B`. Supports Restore, Seek, Step, Read Sector, Write Sector, Read Address, Read Track, Write Track (format), and Force Interrupt commands. Read Track recreates the gaps, sector IDs and CRCs that the image does not store. DRQ halts the CPU for data transfer (matching Disk BASIC's I/O model). INTRQ triggers NMI on command completion. Backed by `.DSK` files in JVC format (raw sectors, 35 tracks × 18 sectors × 256 bytes). Use with Disk Extended BASIC ROM as a cartridge. Create/manage `.DSK` files with [dsktools](https://github.com/mseminatore/dsktools).
 - **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM). Cartridge ROM overrides the mirror at `$C000`.
@@ -274,6 +274,11 @@ programs are kept. After a save, the tape is positioned at the file just saved,
 so a plain `CLOAD` loads it back. When a load reaches the end of the tape it
 gives `?IO ERROR` and rewinds; repeat the command to search from the start. The
 monitor's `rewind` command does the same at any time.
+
+BASIC's own tape commands are intercepted and run instantly. Programs with their
+own tape routines use the tape hardware instead: the emulator turns the file into
+the tape signal and records the signal they put out. That runs at the speed of a
+real tape, about 1500 bits per second.
 
 ## File Formats
 
@@ -294,5 +299,5 @@ Tandy Color Computer DECB binary format:
 
 ## Known Limitations
 
-- **Cassette** — `CLOAD`/`CSAVE` work by intercepting the Color BASIC ROM routines. Software that drives the cassette hardware directly will not work.
+- **Cassette** — `.CAS` files store bits, not the original signal, so only programs that use the standard 1200/2400 Hz tape format can load and save.
 - **Semigraphics modes** — SG6 is not implemented. SG4, SG8, SG12 and SG24 are, in the SDL2 window; the terminal display shows SG4 only.

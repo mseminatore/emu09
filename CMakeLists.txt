@@ -24,10 +24,11 @@ set(EMU09_CORE_SOURCES
     src/devices/keyboard.c
     src/devices/fdc.c
     src/devices/cassette.c
+    src/devices/sound.c
 )
 
 if(SDL2_FOUND)
-    list(APPEND EMU09_CORE_SOURCES src/devices/sdl_display.c src/devices/sound.c)
+    list(APPEND EMU09_CORE_SOURCES src/devices/sdl_display.c)
 endif()
 
 add_executable(emu09
@@ -68,6 +69,8 @@ add_executable(emu09_tests
     test/test_loader.c
     test/test_romfind.c
     test/test_cassette.c
+    test/test_disasm.c
+    test/test_sound.c
     test/test_coco.c
     test/test_keyboard.c
     test/test_throttle.c

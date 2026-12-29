@@ -13,7 +13,7 @@ cmake -B build -S .
 cmake --build build --config Release
 ```
 
-SDL2 (via vcpkg or system package) is auto-detected: if found, the build defines `EMU09_SDL`, compiles `src/devices/sdl_display.c` and `src/devices/sound.c`, and renders the CoCo display/audio in a real window; if not found, it falls back to ANSI terminal rendering with no audio. To force an SDL2 build with vcpkg:
+SDL2 (via vcpkg or system package) is auto-detected: if found, the build defines `EMU09_SDL`, compiles `src/devices/sdl_display.c`, and renders the CoCo display/audio in a real window; if not found, it falls back to ANSI terminal rendering with no audio. To force an SDL2 build with vcpkg:
 
 ```bash
 cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=<path-to-vcpkg>/scripts/buildsystems/vcpkg.cmake
@@ -69,15 +69,15 @@ src/
     ├── sam.h/.c         MC6883 SAM address multiplexer (set/clear bit-pair registers, write-through to RAM)
     ├── vdg.h/.c         MC6847 VDG, ANSI terminal rendering fallback
     ├── sdl_display.h/.c SDL2 display backend (text/SG4/CG1-6/RG1-6), built only when EMU09_SDL is defined
-    ├── sound.h/.c       SDL2 audio output (6-bit DAC, 44.1kHz), built only when EMU09_SDL is defined
+    ├── sound.h/.c       SDL2 audio output (44.1kHz); stubs without EMU09_SDL. Sources are mixed in `update_sound()` (`coco.c`)
     ├── keyboard.h/.c    CoCo 8x7 keyboard matrix
-    ├── cassette.h/.c    .CAS tape image; reads and appends whole blocks
+    ├── cassette.h/.c    .CAS tape image: whole blocks for the ROM traps, or as a tape signal
     └── fdc.h/.c         WD1793 floppy disk controller + DSKREG latch, JVC-format .DSK backing store
 
 test/
 ├── testy/            Vendored test framework (github.com/mseminatore/testy)
 ├── test_all.c        Registers every test module — add new modules here
-└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard, throttle)
+└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard, throttle, disasm, sound)
 ```
 
 Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected. In CoCo mode the ROM at `$8000-$BFFF` lives in `coco_t.sys_rom`, apart from the RAM under it, so SAM all-RAM mode works; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
@@ -88,7 +88,7 @@ Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro
 
 ## Known limitations
 
-- Cassette I/O works by trapping the Color BASIC ROM routines (`coco_cassette_trap`); software that drives the cassette hardware directly does not work.
+- BASIC tape commands are trapped (`coco_cassette_trap`). Other software gets a tape signal made from the `.CAS` bits (`cassette_read_signal`/`cassette_write_signal`, timed in CPU cycles); only the standard 1200/2400 Hz format works.
 - Joysticks need SDL: right = mouse, left = first game controller or keys (`sdl_display_get_joysticks`); F2 swaps them.
 - SDL video is drawn line by line in `update_video()` (`coco.c`), so mid-frame mode changes show; the ANSI terminal display is drawn once per frame.
 - SG6 semigraphics is not implemented. SG8/12/24 come from text mode with a shorter SAM row (`sam_video_next_line`).

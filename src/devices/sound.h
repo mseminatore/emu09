@@ -5,11 +5,10 @@
 #include <stdbool.h>
 
 /*
- * CoCo sound output via 6-bit DAC
+ * CoCo sound output
  *
- * The CoCo's DAC is formed by PIA1 PA bits 7-2 (6 bits) at $FF20.
- * The DAC value is updated on every PIA write; audio samples are
- * generated at 44100 Hz by calling sound_flush() from coco_tick.
+ * Turns the level on the sound line into 44100 Hz audio. coco.c works the level
+ * out from the 6-bit DAC and single-bit sound.
  */
 
 #define SOUND_SAMPLE_RATE  44100
@@ -20,10 +19,17 @@ typedef struct sound sound_t;
 /* Initialize SDL audio and return sound context (NULL if unavailable) */
 sound_t *sound_init(void);
 
-/* Update the current DAC level (0-63), call on every PIA write.
+/* Sound context without an audio device: samples stay in the buffer until
+ * sound_read takes them */
+sound_t *sound_create(void);
+
+/* Take up to `samples` samples from the buffer. Returns how many there were. */
+int sound_read(sound_t *snd, int16_t *out, int samples);
+
+/* Change the level (0-95; the DAC gives 0-63 and single-bit sound adds 32).
  * cpu_cycles is needed to flush pending samples at the old level
  * before switching — this captures waveforms sample-accurately. */
-void sound_update_dac(sound_t *snd, uint8_t dac6, uint64_t cpu_cycles);
+void sound_set_level(sound_t *snd, uint8_t level, uint64_t cpu_cycles);
 
 /* Generate audio samples for elapsed CPU cycles, call from coco_tick */
 void sound_flush(sound_t *snd, uint64_t cpu_cycles);

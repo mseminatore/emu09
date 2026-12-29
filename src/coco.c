@@ -76,8 +76,9 @@ static void pia0_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
 /* ---- PIA1 port callbacks (VDG mode, sound) ---- */
 
 static uint8_t pia1_read_port_a(void *ctx) {
-    (void)ctx;
-    return 0xFF; /* cassette/RS-232 data — not emulated */
+    coco_t *coco = (coco_t *)ctx;
+    /* PA0: cassette input */
+    return cassette_read_signal(&coco->cassette, coco->cpu->cycles) ? 0xFF : 0xFE;
 }
 
 static uint8_t pia1_read_port_b(void *ctx) {
@@ -85,18 +86,27 @@ static uint8_t pia1_read_port_b(void *ctx) {
     return 0xFF;
 }
 
+/* Work out the level on the sound line after a change to anything that feeds it */
+static void update_sound(coco_t *coco) {
+    /* The 6-bit DAC (PA7-2) is heard when sound is enabled (CB2) and the selector,
+     * shared with the joysticks, is on the DAC. Holding the level otherwise keeps
+     * joystick reading and tape recording silent. */
+    if (pia_get_cb2(&coco->pia1) && coco->joy_mux == 0)
+        coco->sound_dac = (coco->pia1.ora & coco->pia1.ddra) >> 2;
+
+    /* Single-bit sound (PB1) is added to it */
+    uint8_t level = coco->sound_dac;
+    if (pia_get_port_b_output(&coco->pia1) & 0x02)
+        level += 32;
+    sound_set_level(coco->sound, level, coco->half_cycles / 2);
+}
+
 static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
+    coco_t *coco = (coco_t *)ctx;
     (void)ddr;
-    /* 6-bit DAC for sound: PA bits 7-2 at $FF20 */
-#ifdef EMU09_SDL
-    {
-        coco_t *coco = (coco_t *)ctx;
-        uint8_t dac6 = (data >> 2) & 0x3F;
-        sound_update_dac(coco->sound, dac6, coco->half_cycles / 2);
-    }
-#else
-    (void)ctx;
-#endif
+    /* PA7-2: DAC, for sound and cassette output */
+    cassette_write_signal(&coco->cassette, data >> 2, coco->cpu->cycles);
+    update_sound(coco);
 }
 
 static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
@@ -104,6 +114,19 @@ static void pia1_write_port_b(void *ctx, uint8_t data, uint8_t ddr) {
     (void)ddr;
     /* PB7-3 drive the VDG mode lines. The data is already DDR-masked. */
     coco->vdg_latched_mode = data & 0xF8;
+    update_sound(coco);
+}
+
+/* ---- PIA1 CA2/CB2 callbacks (cassette motor, sound enable) ---- */
+
+static void pia1_ca2_handler(void *ctx, bool state) {
+    coco_t *coco = (coco_t *)ctx;
+    cassette_set_motor(&coco->cassette, state);
+}
+
+static void pia1_cb2_handler(void *ctx, bool state) {
+    (void)state;
+    update_sound((coco_t *)ctx);
 }
 
 /* ---- IRQ callbacks ---- */
@@ -124,12 +147,14 @@ static void pia0_ca2_handler(void *ctx, bool state) {
     coco_t *coco = (coco_t *)ctx;
     /* CA2 = bit 0 of joystick axis mux select */
     coco->joy_mux = (coco->joy_mux & 0x02) | (state ? 1 : 0);
+    update_sound(coco);
 }
 
 static void pia0_cb2_handler(void *ctx, bool state) {
     coco_t *coco = (coco_t *)ctx;
     /* CB2 = bit 1 of joystick axis mux select */
     coco->joy_mux = (coco->joy_mux & 0x01) | (state ? 2 : 0);
+    update_sound(coco);
 }
 
 /* ---- FDC callbacks (INTRQ→NMI, DRQ→HALT) ---- */
@@ -175,6 +200,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->joy_axis[2] = 31; /* Left X */
     coco->joy_axis[3] = 31; /* Left Y */
     coco->joy_mux = 0;
+    coco->sound_dac = 0;
     coco->joy_fire[0] = coco->joy_fire[1] = false;
 
     /* Cartridge: none loaded */
@@ -207,6 +233,10 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
                           pia1_read_port_a, pia1_write_port_a,
                           pia1_read_port_b, pia1_write_port_b);
 
+    /* Wire PIA1 CA2/CB2 to the cassette motor and sound enable */
+    pia_set_cx2_callbacks(&coco->pia1, coco,
+                          pia1_ca2_handler, pia1_cb2_handler);
+
     /* Wire IRQ outputs */
     pia_set_irq_callback(&coco->pia0, coco, pia0_irq_handler);
     pia_set_irq_callback(&coco->pia1, coco, pia1_irq_handler);
@@ -216,7 +246,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     fdc_init(&coco->fdc, bus);
     fdc_set_callbacks(&coco->fdc, coco, fdc_intrq_handler, fdc_drq_handler);
 
-    /* Cassette (ROM-trapped .CAS file I/O) */
+    /* Cassette (.CAS file) */
     cassette_init(&coco->cassette);
 
     /* ROM/RAM in the upper 32K and the vectors. Registered after the I/O
@@ -227,11 +257,11 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
 
 #ifdef EMU09_SDL
     coco->sdl_display = sdl_display_init();
-    coco->sound = sound_init();
     coco->sdl_quit = false;
     if (coco->sdl_display)
         coco->vdg_enabled = false; /* SDL replaces ANSI VDG */
 #endif
+    coco->sound = sound_init();
 }
 
 void coco_reset(coco_t *coco) {
@@ -241,6 +271,7 @@ void coco_reset(coco_t *coco) {
     vdg_init(&coco->vdg);
     keyboard_init(&coco->keyboard);
     fdc_reset(&coco->fdc);
+    cassette_set_motor(&coco->cassette, false);
     coco->last_line = coco->half_cycles;
     coco->line = 0;
     coco->line_drawn = false;
@@ -364,9 +395,7 @@ static void mount_dropped_files(coco_t *coco) {
 
 void coco_tick(coco_t *coco) {
     /* Flush audio samples based on elapsed CPU cycles */
-#ifdef EMU09_SDL
     sound_flush(coco->sound, coco->half_cycles / 2);
-#endif
 
     update_video(coco);
 
@@ -597,16 +626,27 @@ static bool trap_blkout(coco_t *coco) {
     return true;
 }
 
-/* CSRDON trap: motor on + leader detection — just return immediately */
+/* The program may go on to read or write the tape by itself, so leave the motor
+ * running as the ROM does */
+static void cas_motor_on(coco_t *coco) {
+    bus_write8(coco->bus, 0xFF21, bus_read8(coco->bus, 0xFF21) | 0x08);
+}
+
+/* CSRDON trap: motor on + leader detection */
 static bool trap_csrdon(coco_t *coco) {
+    cas_motor_on(coco);
+    /* Signal polarity found in the leader: a bit starts as the signal goes high */
+    bus_write8(coco->bus, (uint16_t)(coco->cpu->dp << 8) | 0x84, 0);
     coco->cpu->cc |= (CC_I | CC_F);
     cas_simulate_rts(coco->cpu, coco->bus);
     return true;
 }
 
-/* CSWON trap: write leader bytes — skip PIA bit-banging, return immediately.
- * The BLKOUT trap already writes proper leaders to the .CAS file. */
+/* CSWON trap: motor on + leader. The leader is added when something follows it. */
 static bool trap_cswon(coco_t *coco) {
+    cas_motor_on(coco);
+    coco->cassette.rom_leader = true;
+    coco->cpu->cc |= (CC_I | CC_F);
     cas_simulate_rts(coco->cpu, coco->bus);
     return true;
 }
