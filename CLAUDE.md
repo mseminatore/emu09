@@ -60,6 +60,7 @@ src/
 ├── coco.h / coco.c   CoCo machine integration — wires PIA/SAM/VDG/keyboard/FDC onto the bus, ROM mirroring, tick loop
 ├── monitor.h / .c    Interactive debug monitor (step, breakpoints, register/memory inspection)
 ├── romfind.h / .c    Finds Color/Extended/Disk BASIC ROMs by conventional name
+├── throttle.h / .c   Paces frames in real time (all builds)
 ├── loader.h / .c     Intel HEX and DECB .bin file loaders (auto-detected by extension/content)
 ├── disasm.h / .c     6809 disassembler
 └── devices/
@@ -76,7 +77,7 @@ src/
 test/
 ├── testy/            Vendored test framework (github.com/mseminatore/testy)
 ├── test_all.c        Registers every test module — add new modules here
-└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard)
+└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard, throttle)
 ```
 
 Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected. In CoCo mode the ROM at `$8000-$BFFF` lives in `coco_t.sys_rom`, apart from the RAM under it, so SAM all-RAM mode works; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
@@ -88,5 +89,5 @@ Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro
 ## Known limitations
 
 - Cassette I/O works by trapping the Color BASIC ROM routines (`coco_cassette_trap`); software that drives the cassette hardware directly does not work.
-- Only the right joystick is emulated (mapped to mouse position); left joystick stays centered.
+- Joysticks need SDL: right = mouse, left = first game controller or keys (`sdl_display_get_left_joy`).
 - Only SG4 semigraphics is implemented (SG6/8/12/24 need the VDG EXT pin, unwired on stock CoCo 1/2).

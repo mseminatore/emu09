@@ -46,9 +46,11 @@ static uint8_t pia0_read_port_a(void *ctx) {
     uint8_t joy_val = coco->joy_axis[coco->joy_mux];
     uint8_t comparator = (joy_val >= dac) ? 0x80 : 0x00;
 
-    /* PA0: right joystick fire button, shared with keyboard row 0 */
-    if (coco->joy_fire)
+    /* PA0/PA1: right/left fire button, shared with keyboard rows 0 and 1 */
+    if (coco->joy_fire[0])
         kb &= (uint8_t)~0x01;
+    if (coco->joy_fire[1])
+        kb &= (uint8_t)~0x02;
 
     return (kb & 0x7F) | comparator;
 }
@@ -159,6 +161,8 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->bus = bus;
     coco->half_cycles = 0;
     coco->last_frame = 0;
+    coco->throttle.next_us = 0;
+    coco->unlimited_speed = false;
     coco->vdg_enabled = true;
     coco->refresh_pending = false;
     coco->vdg_latched_mode = 0;
@@ -169,7 +173,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->joy_axis[2] = 31; /* Left X */
     coco->joy_axis[3] = 31; /* Left Y */
     coco->joy_mux = 0;
-    coco->joy_fire = false;
+    coco->joy_fire[0] = coco->joy_fire[1] = false;
 
     /* Cartridge: none loaded */
     coco->cart_rom = NULL;
@@ -330,7 +334,9 @@ void coco_tick(coco_t *coco) {
                 coco->joy_axis[0] = mx;  /* Right X */
                 coco->joy_axis[1] = my;  /* Right Y */
             }
-            coco->joy_fire = sdl_display_get_mouse_button(coco->sdl_display);
+            coco->joy_fire[0] = sdl_display_get_mouse_button(coco->sdl_display);
+            sdl_display_get_left_joy(coco->sdl_display, &coco->joy_axis[2],
+                                     &coco->joy_axis[3], &coco->joy_fire[1]);
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
                                 vdg_mode);
         } else
@@ -348,20 +354,12 @@ void coco_tick(coco_t *coco) {
 
     /* Phase 1: frame boundary — fire vsync FIRQ */
     if (coco->half_cycles - coco->last_frame >= COCO_CYCLES_PER_FRAME * 2) {
-        coco->last_frame = coco->half_cycles;
+        /* Count from when the frame was due, not from when it was noticed, so
+         * that frames don't drift against the CPU */
+        coco->last_frame += COCO_CYCLES_PER_FRAME * 2;
 
-        /* Real-time throttle: wait until ~16.6ms have passed since last frame */
-#ifdef EMU09_SDL
-        {
-            uint32_t now = SDL_GetTicks();
-            uint32_t frame_ms = 1000 / COCO_FRAME_RATE; /* ~16ms */
-            uint32_t dt = now - coco->last_frame_ticks;
-            if (dt < frame_ms) {
-                SDL_Delay(frame_ms - dt);
-            }
-            coco->last_frame_ticks = SDL_GetTicks();
-        }
-#endif
+        if (!coco->unlimited_speed)
+            throttle_wait(&coco->throttle, COCO_FRAME_RATE);
 
         /* Generate vsync — triggers PIA0 CB1 → IRQ (60Hz timer) */
         pia_set_cb1(&coco->pia0, true);

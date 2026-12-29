@@ -17,6 +17,7 @@ static void setup(void) {
     coco_init(&coco, &cpu, &bus);
     cpu_init(&cpu, &bus);
     coco.vdg_enabled = false;
+    coco.unlimited_speed = true;
 }
 
 static void teardown(void) {
@@ -55,6 +56,15 @@ static int time_of(uint16_t addr) {
 }
 
 #ifdef EMU09_SDL
+static void send_key(SDL_Keycode sym, SDL_Scancode scancode, bool down) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    ev.key.keysym.sym = sym;
+    ev.key.keysym.scancode = scancode;
+    SDL_PushEvent(&ev);
+}
+
 static void drop_file(const char *name) {
     /* Not SDL_PushEvent: sdl2-compat crashes on application-made drop events */
     sdl_display_add_drop(coco.sdl_display, SDL_strdup(name));
@@ -122,8 +132,15 @@ void test_coco_main(void) {
     }
     TESTEX("Every position reads back correctly", all_match);
     TESTEX("Fire button up", (bus_read8(&bus, 0xFF00) & 0x01) != 0);
-    coco.joy_fire = true;
-    TESTEX("Fire button down pulls PA0 low", (bus_read8(&bus, 0xFF00) & 0x01) == 0);
+    coco.joy_fire[0] = true;
+    TESTEX("Right fire button pulls PA0 low", (bus_read8(&bus, 0xFF00) & 0x03) == 0x02);
+    coco.joy_fire[0] = false;
+    coco.joy_fire[1] = true;
+    TESTEX("Left fire button pulls PA1 low", (bus_read8(&bus, 0xFF00) & 0x03) == 0x01);
+    coco.joy_axis[0] = 10;
+    coco.joy_axis[2] = 50;
+    bus_write8(&bus, 0xFF03, 0x3C);       /* CB2 high selects the left joystick */
+    TESTEX("Left joystick is read through the selector", read_axis() == 50);
     teardown();
 
     SUITE("Cartridge");
@@ -198,6 +215,37 @@ void test_coco_main(void) {
         fdc_unmount_disk(&coco.fdc, 1);
         remove("test_drop0.dsk");
         remove("test_drop1.DSK");
+    }
+    teardown();
+
+    SUITE("Left joystick keys");
+    setup();
+    if (coco.sdl_display) {
+        run_frame();
+        TESTEX("Centered at rest", coco.joy_axis[2] == 31 && coco.joy_axis[3] == 31 &&
+                                   !coco.joy_fire[1]);
+        send_key(SDLK_KP_7, SDL_SCANCODE_KP_7, true);
+        send_key(SDLK_KP_0, SDL_SCANCODE_KP_0, true);
+        run_frame();
+        TESTEX("Keypad 7 is up and left, 0 is fire",
+               coco.joy_axis[2] == 0 && coco.joy_axis[3] == 0 && coco.joy_fire[1]);
+        send_key(SDLK_KP_7, SDL_SCANCODE_KP_7, false);
+        send_key(SDLK_KP_0, SDL_SCANCODE_KP_0, false);
+        run_frame();
+        TESTEX("Returns to the center", coco.joy_axis[2] == 31 && coco.joy_axis[3] == 31 &&
+                                        !coco.joy_fire[1]);
+
+        send_key(SDLK_RIGHT, SDL_SCANCODE_RIGHT, true);
+        run_frame();
+        TESTEX("Arrow keys normally type", coco.joy_axis[2] == 31 && coco.keyboard.key_count == 1);
+        send_key(SDLK_RIGHT, SDL_SCANCODE_RIGHT, false);
+        send_key(SDLK_F1, SDL_SCANCODE_F1, true);
+        for (int i = 0; i < 10; i++) run_frame();
+        send_key(SDLK_RIGHT, SDL_SCANCODE_RIGHT, true);
+        send_key(SDLK_LALT, SDL_SCANCODE_LALT, true);
+        run_frame();
+        TESTEX("After F1 they move the joystick",
+               coco.joy_axis[2] == 63 && coco.joy_fire[1] && coco.keyboard.key_count == 0);
     }
     teardown();
 

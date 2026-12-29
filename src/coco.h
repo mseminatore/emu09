@@ -3,6 +3,7 @@
 
 #include "cpu.h"
 #include "bus.h"
+#include "throttle.h"
 #include "devices/pia.h"
 #include "devices/sam.h"
 #include "devices/vdg.h"
@@ -35,7 +36,8 @@ typedef struct {
      * so they keep their rate when the CPU speeds up. */
     uint64_t   half_cycles;
     uint64_t   last_frame;         /* half_cycles at last frame */
-    uint32_t   last_frame_ticks;   /* SDL ticks at last frame (for throttling) */
+    throttle_t throttle;           /* paces frames in real time */
+    bool       unlimited_speed;    /* run as fast as the host allows (for tests) */
     bool       vdg_enabled;        /* whether to render VDG output */
     bool       refresh_pending;    /* display refresh deferred until after IRQ */
     uint8_t    vdg_latched_mode;   /* VDG mode latched from PIA1 PB writes */
@@ -43,7 +45,7 @@ typedef struct {
     /* Joystick: 4 axes (0-63), selected by PIA0 CA2/CB2 mux */
     uint8_t    joy_axis[4];        /* [0]=RX, [1]=RY, [2]=LX, [3]=LY */
     uint8_t    joy_mux;            /* current axis select (0-3) */
-    bool       joy_fire;           /* right joystick fire button held */
+    bool       joy_fire[2];        /* fire button held: [0]=right, [1]=left */
 
     /* System ROM at $8000-$BFFF, separate from the RAM beneath it so that
      * programs can use all 64K (SAM all-RAM mode) */

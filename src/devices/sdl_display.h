@@ -35,6 +35,10 @@ int  sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit);
    Returns false if mouse is not over the window. */
 bool sdl_display_get_mouse_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y);
 
+/* Left joystick position (0-63) and fire button, from the first game controller
+ * and the joystick keys. Centered when neither is in use. */
+void sdl_display_get_left_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire);
+
 /* Queue a file dropped on the window. Takes ownership of an SDL-allocated name. */
 void sdl_display_add_drop(sdl_display_t *disp, char *filename);
 

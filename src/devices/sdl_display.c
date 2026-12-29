@@ -191,6 +191,18 @@ static const uint32_t gfx_4color_css1[4] = {
 
 #define MAX_DROPS 8
 
+/* What a key does to the left joystick */
+#define JOY_LEFT  0x01
+#define JOY_RIGHT 0x02
+#define JOY_UP    0x04
+#define JOY_DOWN  0x08
+#define JOY_FIRE  0x10
+
+#define JOY_CENTER    31
+#define PAD_DEAD_ZONE 4000  /* of 32767; hides stick wobble around the center */
+
+#define WINDOW_TITLE "EMU09 — CoCo Display"
+
 struct sdl_display {
     SDL_Window   *window;
     SDL_Renderer *renderer;
@@ -199,6 +211,9 @@ struct sdl_display {
     int           mouse_x, mouse_y;  /* last mouse position in window coords */
     bool          mouse_in_window;
     bool          mouse_button;      /* left button held */
+    SDL_GameController *pad;         /* left joystick, or NULL */
+    uint8_t       joy_keys[SDL_NUM_SCANCODES]; /* JOY_* bits of each key that is down */
+    bool          arrows_are_joystick;
     char         *drops[MAX_DROPS];  /* files dropped on the window, oldest first */
     int           drop_count;
     uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
@@ -214,7 +229,7 @@ sdl_display_t *sdl_display_init(void) {
     if (!disp) return NULL;
 
     disp->window = SDL_CreateWindow(
-        "EMU09 — CoCo Display",
+        WINDOW_TITLE,
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         COCO_SCREEN_W * COCO_SCALE, COCO_SCREEN_H * COCO_SCALE,
         SDL_WINDOW_SHOWN
@@ -245,6 +260,10 @@ sdl_display_t *sdl_display_init(void) {
 
     memset(disp->pixels, 0, sizeof(disp->pixels));
 
+    /* Optional. Controllers already connected are announced as events. */
+    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
+        fprintf(stderr, "Game controllers unavailable: %s\n", SDL_GetError());
+
     return disp;
 }
 
@@ -252,6 +271,7 @@ void sdl_display_shutdown(sdl_display_t *disp) {
     if (!disp) return;
     for (int i = 0; i < disp->drop_count; i++)
         SDL_free(disp->drops[i]);
+    if (disp->pad)      SDL_GameControllerClose(disp->pad);
     if (disp->texture)  SDL_DestroyTexture(disp->texture);
     if (disp->renderer) SDL_DestroyRenderer(disp->renderer);
     if (disp->window)   SDL_DestroyWindow(disp->window);
@@ -487,6 +507,98 @@ static int translate_key(SDL_Keycode sym, bool shifted) {
     }
 }
 
+/* Joystick direction for a key, or 0 if it is an ordinary key */
+static uint8_t joystick_key(const sdl_display_t *disp, SDL_Scancode key) {
+    switch (key) {
+    case SDL_SCANCODE_KP_1: return JOY_DOWN | JOY_LEFT;
+    case SDL_SCANCODE_KP_2: return JOY_DOWN;
+    case SDL_SCANCODE_KP_3: return JOY_DOWN | JOY_RIGHT;
+    case SDL_SCANCODE_KP_4: return JOY_LEFT;
+    case SDL_SCANCODE_KP_6: return JOY_RIGHT;
+    case SDL_SCANCODE_KP_7: return JOY_UP | JOY_LEFT;
+    case SDL_SCANCODE_KP_8: return JOY_UP;
+    case SDL_SCANCODE_KP_9: return JOY_UP | JOY_RIGHT;
+    case SDL_SCANCODE_KP_0:
+    case SDL_SCANCODE_KP_5: return JOY_FIRE;
+    default: break;
+    }
+    if (disp->arrows_are_joystick) {
+        switch (key) {
+        case SDL_SCANCODE_LEFT:  return JOY_LEFT;
+        case SDL_SCANCODE_RIGHT: return JOY_RIGHT;
+        case SDL_SCANCODE_UP:    return JOY_UP;
+        case SDL_SCANCODE_DOWN:  return JOY_DOWN;
+        case SDL_SCANCODE_LALT:
+        case SDL_SCANCODE_RALT:  return JOY_FIRE;
+        default: break;
+        }
+    }
+    return 0;
+}
+
+static uint8_t scale_pad_axis(Sint16 value) {
+    if (value > -PAD_DEAD_ZONE && value < PAD_DEAD_ZONE)
+        return JOY_CENTER;
+    return (uint8_t)(((int)value + 32768) * 63 / 65535);
+}
+
+static uint8_t key_axis(uint8_t keys, uint8_t low, uint8_t high, uint8_t otherwise) {
+    bool l = (keys & low) != 0, h = (keys & high) != 0;
+    if (l == h)
+        return l ? JOY_CENTER : otherwise;
+    return l ? 0 : 63;
+}
+
+void sdl_display_get_left_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire) {
+    *x = *y = JOY_CENTER;
+    *fire = false;
+    if (!disp) return;
+
+    uint8_t keys = 0;
+    for (int i = 0; i < SDL_NUM_SCANCODES; i++)
+        keys |= disp->joy_keys[i];
+
+    if (disp->pad) {
+        SDL_GameController *pad = disp->pad;
+        *x = scale_pad_axis(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX));
+        *y = scale_pad_axis(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY));
+        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT))  keys |= JOY_LEFT;
+        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) keys |= JOY_RIGHT;
+        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP))    keys |= JOY_UP;
+        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN))  keys |= JOY_DOWN;
+        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A) ||
+            SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B) ||
+            SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_X) ||
+            SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_Y))
+            keys |= JOY_FIRE;
+    }
+
+    *x = key_axis(keys, JOY_LEFT, JOY_RIGHT, *x);
+    *y = key_axis(keys, JOY_UP, JOY_DOWN, *y);
+    *fire = (keys & JOY_FIRE) != 0;
+}
+
+/* Use the first available controller if there isn't one in use */
+static void open_pad(sdl_display_t *disp) {
+    for (int i = 0; !disp->pad && i < SDL_NumJoysticks(); i++) {
+        if (!SDL_IsGameController(i))
+            continue;
+        disp->pad = SDL_GameControllerOpen(i);
+        if (disp->pad) {
+            const char *name = SDL_GameControllerName(disp->pad);
+            printf("Left joystick: %s\n", name ? name : "game controller");
+            fflush(stdout);
+        }
+    }
+}
+
+static void toggle_arrow_joystick(sdl_display_t *disp) {
+    disp->arrows_are_joystick = !disp->arrows_are_joystick;
+    SDL_SetWindowTitle(disp->window, disp->arrows_are_joystick
+                       ? WINDOW_TITLE " (arrows + Alt = left joystick, F1 to change)"
+                       : WINDOW_TITLE);
+}
+
 void sdl_display_add_drop(sdl_display_t *disp, char *filename) {
     if (filename && disp->drop_count < MAX_DROPS)
         disp->drops[disp->drop_count++] = filename;
@@ -510,6 +622,18 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             disp->mouse_y = ev.motion.y;
             disp->mouse_in_window = true;
             break;
+        case SDL_CONTROLLERDEVICEADDED:
+            open_pad(disp);
+            break;
+        case SDL_CONTROLLERDEVICEREMOVED:
+            if (disp->pad && !SDL_GameControllerGetAttached(disp->pad)) {
+                SDL_GameControllerClose(disp->pad);
+                disp->pad = NULL;
+                printf("Left joystick: controller disconnected\n");
+                fflush(stdout);
+                open_pad(disp); /* there may be another */
+            }
+            break;
         case SDL_DROPFILE:
             sdl_display_add_drop(disp, ev.drop.file);
             break;
@@ -525,6 +649,15 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
         case SDL_KEYDOWN: {
             if (ev.key.repeat)
                 break;
+            if (ev.key.keysym.sym == SDLK_F1) {
+                toggle_arrow_joystick(disp);
+                break;
+            }
+            uint8_t joy = joystick_key(disp, ev.key.keysym.scancode);
+            if (joy) {
+                disp->joy_keys[ev.key.keysym.scancode] = joy;
+                break;
+            }
             int code = translate_key(ev.key.keysym.sym,
                                      (ev.key.keysym.mod & KMOD_SHIFT) != 0);
             if (code == 0)
@@ -534,6 +667,7 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             return code;
         }
         case SDL_KEYUP: {
+            disp->joy_keys[ev.key.keysym.scancode] = 0;
             /* Release what was pressed, even if Shift has changed since */
             int code = disp->key_codes[ev.key.keysym.scancode];
             if (code == 0)
