@@ -35,7 +35,7 @@ static void sleep_us(uint64_t us) {
 }
 #endif
 
-void throttle_wait(throttle_t *throttle, unsigned frame_rate) {
+void throttle_wait(throttle_t *throttle, unsigned period_us) {
     uint64_t now = throttle_now_us();
 
     if (throttle->next_us == 0 || now > throttle->next_us + MAX_LAG_US)
@@ -43,5 +43,5 @@ void throttle_wait(throttle_t *throttle, unsigned frame_rate) {
     else if (now < throttle->next_us)
         sleep_us(throttle->next_us - now);
 
-    throttle->next_us += 1000000 / frame_rate;
+    throttle->next_us += period_us;
 }

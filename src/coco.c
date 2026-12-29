@@ -160,7 +160,9 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->cpu = cpu;
     coco->bus = bus;
     coco->half_cycles = 0;
-    coco->last_frame = 0;
+    coco->last_line = 0;
+    coco->line = 0;
+    coco->frame_done = false;
     coco->throttle.next_us = 0;
     coco->unlimited_speed = false;
     coco->vdg_enabled = true;
@@ -239,7 +241,35 @@ void coco_reset(coco_t *coco) {
     vdg_init(&coco->vdg);
     keyboard_init(&coco->keyboard);
     fdc_reset(&coco->fdc);
-    coco->last_frame = coco->half_cycles;
+    coco->last_line = coco->half_cycles;
+    coco->line = 0;
+}
+
+/* Generate the video sync signals that are due by the current machine time */
+static void update_video_sync(coco_t *coco) {
+    while (coco->half_cycles - coco->last_line >= COCO_CYCLES_PER_LINE * 2) {
+        coco->last_line += COCO_CYCLES_PER_LINE * 2;
+
+        /* Horizontal sync → PIA0 CA1 → IRQ, if the program enables it */
+        pia_set_ca1(&coco->pia0, true);
+        pia_set_ca1(&coco->pia0, false);
+
+        if (++coco->line < COCO_LINES_PER_FRAME)
+            continue;
+        coco->line = 0;
+        coco->frame_done = true;
+
+        /* Vertical sync → PIA0 CB1 → IRQ (BASIC's 60Hz timer) */
+        pia_set_cb1(&coco->pia0, true);
+        pia_set_cb1(&coco->pia0, false);
+
+        /* Program Paks tie the CART line to a running clock. The edges reach
+         * PIA1 CB1 → FIRQ, and BASIC's FIRQ handler then jumps to $C000. */
+        if (coco->cart_autostart) {
+            pia_set_cb1(&coco->pia1, true);
+            pia_set_cb1(&coco->pia1, false);
+        }
+    }
 }
 
 int coco_step(coco_t *coco) {
@@ -261,6 +291,8 @@ int coco_step(coco_t *coco) {
         if (rate == 1)
             coco->half_cycles += coco->bus->ram_accesses - ram_before;
     }
+
+    update_video_sync(coco);
 
     /* FDC needs per-step DRQ re-assertion for HALT-driven transfers */
     fdc_tick(&coco->fdc);
@@ -306,13 +338,15 @@ void coco_tick(coco_t *coco) {
     sound_flush(coco->sound, coco->half_cycles / 2);
 #endif
 
+    update_video_sync(coco);
+
     /*
      * Two-phase frame rendering:
-     * Phase 1 (frame boundary): fire vsync FIRQ, set refresh_pending
-     * Phase 2 (next coco_tick): refresh display after FIRQ handler has run
+     * Phase 1 (first coco_tick after vsync): wait for real time, set refresh_pending
+     * Phase 2 (next coco_tick): refresh display after the vsync IRQ handler has run
      */
 
-    /* Phase 2: deferred display refresh (FIRQ handler has completed) */
+    /* Phase 2: deferred display refresh (IRQ handler has completed) */
     if (coco->refresh_pending) {
         coco->refresh_pending = false;
 
@@ -328,15 +362,7 @@ void coco_tick(coco_t *coco) {
                 if (key) keyboard_key_event(&coco->keyboard, key, key_down);
             }
             mount_dropped_files(coco);
-            /* Map mouse position to right joystick */
-            uint8_t mx, my;
-            if (sdl_display_get_mouse_joy(coco->sdl_display, &mx, &my)) {
-                coco->joy_axis[0] = mx;  /* Right X */
-                coco->joy_axis[1] = my;  /* Right Y */
-            }
-            coco->joy_fire[0] = sdl_display_get_mouse_button(coco->sdl_display);
-            sdl_display_get_left_joy(coco->sdl_display, &coco->joy_axis[2],
-                                     &coco->joy_axis[3], &coco->joy_fire[1]);
+            sdl_display_get_joysticks(coco->sdl_display, coco->joy_axis, coco->joy_fire);
             sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
                                 vdg_mode);
         } else
@@ -352,25 +378,12 @@ void coco_tick(coco_t *coco) {
         keyboard_frame_tick(&coco->keyboard);
     }
 
-    /* Phase 1: frame boundary — fire vsync FIRQ */
-    if (coco->half_cycles - coco->last_frame >= COCO_CYCLES_PER_FRAME * 2) {
-        /* Count from when the frame was due, not from when it was noticed, so
-         * that frames don't drift against the CPU */
-        coco->last_frame += COCO_CYCLES_PER_FRAME * 2;
+    /* Phase 1: frame boundary */
+    if (coco->frame_done) {
+        coco->frame_done = false;
 
         if (!coco->unlimited_speed)
-            throttle_wait(&coco->throttle, COCO_FRAME_RATE);
-
-        /* Generate vsync — triggers PIA0 CB1 → IRQ (60Hz timer) */
-        pia_set_cb1(&coco->pia0, true);
-        pia_set_cb1(&coco->pia0, false);
-
-        /* Program Paks tie the CART line to a running clock. The edges reach
-         * PIA1 CB1 → FIRQ, and BASIC's FIRQ handler then jumps to $C000. */
-        if (coco->cart_autostart) {
-            pia_set_cb1(&coco->pia1, true);
-            pia_set_cb1(&coco->pia1, false);
-        }
+            throttle_wait(&coco->throttle, COCO_FRAME_US);
 
         /* Defer display refresh to next tick (after IRQ handler runs) */
         coco->refresh_pending = true;

@@ -143,6 +143,54 @@ void test_coco_main(void) {
     TESTEX("Left joystick is read through the selector", read_axis() == 50);
     teardown();
 
+    SUITE("Video sync");
+    setup();
+    bus_write8(&bus, 0xFF01, 0x04);
+    bus_write8(&bus, 0xFF03, 0x04);
+    coco.half_cycles = COCO_CYCLES_PER_LINE * 2 - 1;
+    coco_tick(&coco);
+    TESTEX("No horizontal sync before the line ends", (bus_read8(&bus, 0xFF01) & 0x80) == 0);
+    coco.half_cycles++;
+    coco_tick(&coco);
+    TESTEX("Horizontal sync sets the CA1 flag", (bus_read8(&bus, 0xFF01) & 0x80) != 0);
+    TESTEX("No IRQ unless enabled", !cpu.irq_line);
+    bus_write8(&bus, 0xFF01, 0x05);
+    TESTEX("IRQ when enabled", cpu.irq_line);
+    bus_read8(&bus, 0xFF00);
+    TESTEX("Reading $FF00 clears it", !cpu.irq_line);
+
+    /* Count lines between two vertical syncs, as split-screen programs do */
+    static const uint8_t count_lines[] = {
+        0x1A, 0x50,             /*       ORCC #$50               */
+        0xB6, 0xFF, 0x02,       /*       LDA  $FF02  clear vsync */
+        0x7D, 0xFF, 0x03,       /* WAIT  TST  $FF03              */
+        0x2A, 0xFB,             /*       BPL  WAIT               */
+        0xB6, 0xFF, 0x02,       /*       LDA  $FF02              */
+        0xB6, 0xFF, 0x00,       /*       LDA  $FF00  clear hsync */
+        0x8E, 0x00, 0x00,       /*       LDX  #0                 */
+        0x13,                   /* LINE  SYNC                    */
+        0xB6, 0xFF, 0x00,       /*       LDA  $FF00              */
+        0x30, 0x01,             /*       LEAX 1,X                */
+        0x7D, 0xFF, 0x03,       /*       TST  $FF03              */
+        0x2A, 0xF5,             /*       BPL  LINE               */
+    };
+    const uint16_t end = 0x1000 + sizeof(count_lines);
+    for (size_t i = 0; i < sizeof(count_lines); i++)
+        bus_write8(&bus, (uint16_t)(0x1000 + i), count_lines[i]);
+    for (int speed = 0; speed < 2; speed++) {
+        if (speed) bus_write8(&bus, 0xFFD9, 0); /* POKE 65497,0 */
+        cpu.pc = 0x1000;
+        for (int i = 0; i < 100000 && cpu.pc != end; i++)
+            coco_step(&coco);
+        bool counted = cpu.pc == end && cpu.x == COCO_LINES_PER_FRAME;
+        if (speed) {
+            TESTEX("Still 262 lines at double speed", counted);
+        } else {
+            TESTEX("262 lines from vsync to vsync", counted);
+        }
+    }
+    teardown();
+
     SUITE("Cartridge");
     setup();
     coco.sys_rom[0x3FFE] = 0xA0;
@@ -246,6 +294,23 @@ void test_coco_main(void) {
         run_frame();
         TESTEX("After F1 they move the joystick",
                coco.joy_axis[2] == 63 && coco.joy_fire[1] && coco.keyboard.key_count == 0);
+
+        SDL_Event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = SDL_MOUSEMOTION;            /* to the top left corner */
+        SDL_PushEvent(&ev);
+        run_frame();
+        TESTEX("The mouse is the right joystick",
+               coco.joy_axis[0] == 0 && coco.joy_axis[1] == 0 && !coco.joy_fire[0]);
+        send_key(SDLK_F2, SDL_SCANCODE_F2, true);
+        run_frame();
+        TESTEX("F2 makes the keys the right joystick",
+               coco.joy_axis[0] == 63 && coco.joy_axis[1] == 31 && coco.joy_fire[0]);
+        TESTEX("and the mouse the left one",
+               coco.joy_axis[2] == 0 && coco.joy_axis[3] == 0 && !coco.joy_fire[1]);
+        send_key(SDLK_F2, SDL_SCANCODE_F2, true);
+        run_frame();
+        TESTEX("F2 again swaps them back", coco.joy_axis[0] == 0 && coco.joy_axis[2] == 63);
     }
     teardown();
 

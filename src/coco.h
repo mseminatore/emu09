@@ -16,10 +16,13 @@
 #include "devices/sound.h"
 #endif
 
-/* CoCo timing: 6809E at 0.895 MHz, 60 Hz frame rate */
-#define COCO_CPU_FREQ     895000
-#define COCO_FRAME_RATE   60
-#define COCO_CYCLES_PER_FRAME  (COCO_CPU_FREQ / COCO_FRAME_RATE)
+/* CoCo timing: 6809E at 0.895 MHz. The video signal has 262 lines of 57 CPU
+ * cycles, which makes 59.9 frames per second. */
+#define COCO_CPU_FREQ          895000
+#define COCO_CYCLES_PER_LINE   57
+#define COCO_LINES_PER_FRAME   262
+#define COCO_CYCLES_PER_FRAME  (COCO_CYCLES_PER_LINE * COCO_LINES_PER_FRAME)
+#define COCO_FRAME_US          ((unsigned)(COCO_CYCLES_PER_FRAME * 1000000ull / COCO_CPU_FREQ))
 
 typedef struct {
     pia_t      pia0;       /* $FF00-$FF03: keyboard, joystick */
@@ -35,7 +38,9 @@ typedef struct {
      * speed and one at double speed. Video, sound and interrupts run on this,
      * so they keep their rate when the CPU speeds up. */
     uint64_t   half_cycles;
-    uint64_t   last_frame;         /* half_cycles at last frame */
+    uint64_t   last_line;          /* half_cycles at last horizontal sync */
+    int        line;               /* lines since last vertical sync */
+    bool       frame_done;         /* vertical sync happened since last coco_tick */
     throttle_t throttle;           /* paces frames in real time */
     bool       unlimited_speed;    /* run as fast as the host allows (for tests) */
     bool       vdg_enabled;        /* whether to render VDG output */
@@ -74,7 +79,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus);
 void coco_reset(coco_t *coco);
 int  coco_step(coco_t *coco);  /* execute one instruction and advance machine time;
                                 * returns CPU cycles (0 for a cassette ROM trap) */
-void coco_tick(coco_t *coco);  /* call periodically to handle frame timing */
+void coco_tick(coco_t *coco);  /* call periodically for input, display and real-time pacing */
 
 /* Load a ROM file: into the system ROM at $8000-$BFFF, or write-protected below that */
 bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr);

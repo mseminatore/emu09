@@ -191,7 +191,7 @@ static const uint32_t gfx_4color_css1[4] = {
 
 #define MAX_DROPS 8
 
-/* What a key does to the left joystick */
+/* What a key does to the joystick */
 #define JOY_LEFT  0x01
 #define JOY_RIGHT 0x02
 #define JOY_UP    0x04
@@ -209,11 +209,11 @@ struct sdl_display {
     SDL_Texture  *texture;
     uint32_t      pixels[COCO_SCREEN_W * COCO_SCREEN_H];
     int           mouse_x, mouse_y;  /* last mouse position in window coords */
-    bool          mouse_in_window;
     bool          mouse_button;      /* left button held */
-    SDL_GameController *pad;         /* left joystick, or NULL */
+    SDL_GameController *pad;         /* game controller, or NULL */
     uint8_t       joy_keys[SDL_NUM_SCANCODES]; /* JOY_* bits of each key that is down */
     bool          arrows_are_joystick;
+    bool          joysticks_swapped; /* mouse is left, controller and keys are right */
     char         *drops[MAX_DROPS];  /* files dropped on the window, oldest first */
     int           drop_count;
     uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
@@ -259,6 +259,10 @@ sdl_display_t *sdl_display_init(void) {
         COCO_SCREEN_W, COCO_SCREEN_H);
 
     memset(disp->pixels, 0, sizeof(disp->pixels));
+
+    /* Joystick centered until the mouse moves */
+    disp->mouse_x = COCO_SCREEN_W * COCO_SCALE / 2;
+    disp->mouse_y = COCO_SCREEN_H * COCO_SCALE / 2;
 
     /* Optional. Controllers already connected are announced as events. */
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
@@ -549,10 +553,8 @@ static uint8_t key_axis(uint8_t keys, uint8_t low, uint8_t high, uint8_t otherwi
     return l ? 0 : 63;
 }
 
-void sdl_display_get_left_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire) {
+static void read_pad_joystick(const sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire) {
     *x = *y = JOY_CENTER;
-    *fire = false;
-    if (!disp) return;
 
     uint8_t keys = 0;
     for (int i = 0; i < SDL_NUM_SCANCODES; i++)
@@ -586,17 +588,18 @@ static void open_pad(sdl_display_t *disp) {
         disp->pad = SDL_GameControllerOpen(i);
         if (disp->pad) {
             const char *name = SDL_GameControllerName(disp->pad);
-            printf("Left joystick: %s\n", name ? name : "game controller");
+            printf("Joystick: using %s\n", name ? name : "game controller");
             fflush(stdout);
         }
     }
 }
 
-static void toggle_arrow_joystick(sdl_display_t *disp) {
-    disp->arrows_are_joystick = !disp->arrows_are_joystick;
-    SDL_SetWindowTitle(disp->window, disp->arrows_are_joystick
-                       ? WINDOW_TITLE " (arrows + Alt = left joystick, F1 to change)"
-                       : WINDOW_TITLE);
+static void update_title(sdl_display_t *disp) {
+    char title[128];
+    snprintf(title, sizeof(title), "%s%s%s", WINDOW_TITLE,
+             disp->arrows_are_joystick ? " | arrows + Alt = joystick (F1)" : "",
+             disp->joysticks_swapped ? " | joysticks swapped (F2)" : "");
+    SDL_SetWindowTitle(disp->window, title);
 }
 
 void sdl_display_add_drop(sdl_display_t *disp, char *filename) {
@@ -620,7 +623,6 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
         case SDL_MOUSEMOTION:
             disp->mouse_x = ev.motion.x;
             disp->mouse_y = ev.motion.y;
-            disp->mouse_in_window = true;
             break;
         case SDL_CONTROLLERDEVICEADDED:
             open_pad(disp);
@@ -629,7 +631,7 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             if (disp->pad && !SDL_GameControllerGetAttached(disp->pad)) {
                 SDL_GameControllerClose(disp->pad);
                 disp->pad = NULL;
-                printf("Left joystick: controller disconnected\n");
+                printf("Joystick: controller disconnected\n");
                 fflush(stdout);
                 open_pad(disp); /* there may be another */
             }
@@ -642,15 +644,17 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             if (ev.button.button == SDL_BUTTON_LEFT)
                 disp->mouse_button = (ev.type == SDL_MOUSEBUTTONDOWN);
             break;
-        case SDL_WINDOWEVENT:
-            if (ev.window.event == SDL_WINDOWEVENT_LEAVE)
-                disp->mouse_in_window = false;
-            break;
         case SDL_KEYDOWN: {
             if (ev.key.repeat)
                 break;
             if (ev.key.keysym.sym == SDLK_F1) {
-                toggle_arrow_joystick(disp);
+                disp->arrows_are_joystick = !disp->arrows_are_joystick;
+                update_title(disp);
+                break;
+            }
+            if (ev.key.keysym.sym == SDLK_F2) {
+                disp->joysticks_swapped = !disp->joysticks_swapped;
+                update_title(disp);
                 break;
             }
             uint8_t joy = joystick_key(disp, ev.key.keysym.scancode);
@@ -690,21 +694,26 @@ char *sdl_display_take_drop(sdl_display_t *disp) {
     return file;
 }
 
-bool sdl_display_get_mouse_button(sdl_display_t *disp) {
-    return disp && disp->mouse_button;
-}
-
-bool sdl_display_get_mouse_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y) {
-    if (!disp || !disp->mouse_in_window) return false;
+static void read_mouse_joystick(const sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire) {
     int win_w = COCO_SCREEN_W * COCO_SCALE;
     int win_h = COCO_SCREEN_H * COCO_SCALE;
     int mx = disp->mouse_x;
     int my = disp->mouse_y;
-    if (mx < 0) mx = 0; if (mx >= win_w) mx = win_w - 1;
-    if (my < 0) my = 0; if (my >= win_h) my = win_h - 1;
+    if (mx < 0) mx = 0;
+    if (mx >= win_w) mx = win_w - 1;
+    if (my < 0) my = 0;
+    if (my >= win_h) my = win_h - 1;
     *x = (uint8_t)(mx * 63 / (win_w - 1));
     *y = (uint8_t)(my * 63 / (win_h - 1));
-    return true;
+    *fire = disp->mouse_button;
+}
+
+void sdl_display_get_joysticks(sdl_display_t *disp, uint8_t axis[4], bool fire[2]) {
+    if (!disp) return;
+    int mouse = disp->joysticks_swapped ? 1 : 0;
+    int pad = 1 - mouse;
+    read_mouse_joystick(disp, &axis[mouse * 2], &axis[mouse * 2 + 1], &fire[mouse]);
+    read_pad_joystick(disp, &axis[pad * 2], &axis[pad * 2 + 1], &fire[pad]);
 }
 
 #endif /* EMU09_SDL */

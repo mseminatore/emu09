@@ -261,6 +261,7 @@ PIA0 IRQ output → CPU IRQ pin
 PIA1 IRQ output → CPU FIRQ pin
 
 VDG FS (vsync) → PIA0 CB1 → triggers PIA0 IRQ → CPU IRQ
+VDG HS (hsync) → PIA0 CA1 → same IRQ, every 57 CPU cycles; BASIC leaves it disabled
 ```
 
 BASIC's IRQ handler (vectored through `$FFF8` → RAM at `$010C`) services the 60Hz timer. It:

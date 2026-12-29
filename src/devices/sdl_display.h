@@ -31,22 +31,16 @@ void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
    Sets *quit to true if window closed. */
 int  sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit);
 
-/* Get mouse position mapped to joystick range (0-63).
-   Returns false if mouse is not over the window. */
-bool sdl_display_get_mouse_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y);
-
-/* Left joystick position (0-63) and fire button, from the first game controller
- * and the joystick keys. Centered when neither is in use. */
-void sdl_display_get_left_joy(sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire);
+/* Joystick positions (0-63; right X, right Y, left X, left Y) and fire buttons
+ * (right, left). The mouse is the right joystick; the first game controller and
+ * the joystick keys are the left one. F2 swaps them. */
+void sdl_display_get_joysticks(sdl_display_t *disp, uint8_t axis[4], bool fire[2]);
 
 /* Queue a file dropped on the window. Takes ownership of an SDL-allocated name. */
 void sdl_display_add_drop(sdl_display_t *disp, char *filename);
 
 /* Take the next file dropped on the window, or NULL. Free it with SDL_free. */
 char *sdl_display_take_drop(sdl_display_t *disp);
-
-/* True while the left mouse button is held (joystick fire button) */
-bool sdl_display_get_mouse_button(sdl_display_t *disp);
 
 #endif /* EMU09_SDL */
 #endif /* SDL_DISPLAY_H */

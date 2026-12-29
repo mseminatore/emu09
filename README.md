@@ -259,12 +259,12 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 - **MC6883 SAM** — Synchronous Address Multiplexer with set/clear bit-pair registers for video mode, display offset, memory size, CPU rate, and all-RAM mode. Double speed works as on a real machine: `POKE 65495,0` speeds up everything except RAM access, `POKE 65497,0` speeds up everything, and `POKE 65494,0` / `POKE 65496,0` undo them. Unlike real hardware, the picture stays readable and disk access keeps working. Sounds play at a higher pitch. Write-through to underlying RAM.
 - **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text, SG4 semigraphics, and all 8 graphics modes (CG1-CG6, RG1-RG6) in a dedicated 768×576 pixel window (256×192 native, 3× scaled). Falls back to ANSI terminal rendering when SDL2 is unavailable.
 - **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), CLEAR (Home or Tab), SHIFT, and SHIFT+0 upper/lower case (Caps Lock) are supported. In the terminal fallback, BREAK is Ctrl+B and CLEAR is Ctrl+L.
-- **Joysticks** (SDL2 only) — The right joystick is the mouse position over the window, with the left mouse button as fire. The left joystick is the first game controller (left stick or D-pad; A, B, X or Y is fire), which can be plugged in at any time. Without a controller, use the numeric keypad (8/4/6/2 and diagonals, 0 or 5 is fire), or press F1 to switch the arrow keys and Alt (Option) between typing and moving the left joystick. Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
+- **Joysticks** (SDL2 only) — The right joystick is the mouse position over the window, with the left mouse button as fire. The left joystick is the first game controller (left stick or D-pad; A, B, X or Y is fire), which can be plugged in at any time. Without a controller, use the numeric keypad (8/4/6/2 and diagonals, 0 or 5 is fire), or press F1 to switch the arrow keys and Alt (Option) between typing and moving the left joystick. **F2** swaps the two joysticks, so that a controller can play games that read the right one. Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
 - **Sound** — 6-bit DAC via PIA1 Port A at 44.1kHz sample rate with SDL2 audio output.
 - **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. Program Paks start automatically through the CART interrupt (PIA1 CB1 → FIRQ), as on real hardware. Disk BASIC is started by Extended BASIC, which looks for its `DK` signature. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges).
 - **WD1793 Floppy Disk Controller** — Emulates the CoCo disk controller at `$FF40-$FF4B`. Supports Restore, Seek, Read Sector, Write Sector, and Force Interrupt commands. DRQ halts the CPU for data transfer (matching Disk BASIC's I/O model). INTRQ triggers NMI on command completion. Backed by `.DSK` files in JVC format (raw sectors, 35 tracks × 18 sectors × 256 bytes). Use with Disk Extended BASIC ROM as a cartridge. Create/manage `.DSK` files with [dsktools](https://github.com/mseminatore/dsktools).
 - **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM). Cartridge ROM overrides the mirror at `$C000`.
-- **CPU Interrupts** — PIA0 generates IRQ (vsync at 60Hz); PIA1 generates FIRQ. CWAI and SYNC are fully supported with proper register save behavior.
+- **CPU Interrupts** — PIA0 generates IRQ (vsync at 60Hz, and horizontal sync on every line when a program enables it); PIA1 generates FIRQ. CWAI and SYNC are fully supported with proper register save behavior.
 
 ### Cassette tapes
 
@@ -294,5 +294,6 @@ Tandy Color Computer DECB binary format:
 
 ## Known Limitations
 
+- **Split screens** — The display is drawn once per frame, so programs that change the video mode partway down the screen show a single mode.
 - **Cassette** — `CLOAD`/`CSAVE` work by intercepting the Color BASIC ROM routines. Software that drives the cassette hardware directly will not work.
 - **Semigraphics modes** — Only SG4 is implemented. SG6/SG8/SG12/SG24 require the VDG EXT pin, which is not wired on stock CoCo 1/2 hardware.

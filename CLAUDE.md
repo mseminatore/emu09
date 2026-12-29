@@ -65,7 +65,7 @@ src/
 ├── disasm.h / .c     6809 disassembler
 └── devices/
     ├── uart.h/.c        Memory-mapped UART, standalone (non-CoCo) mode only
-    ├── pia.h/.c         MC6821 PIA — generic, instantiated twice (PIA0: keyboard/joystick/vsync IRQ; PIA1: sound/VDG mode/FIRQ)
+    ├── pia.h/.c         MC6821 PIA — generic, instantiated twice (PIA0: keyboard/joystick/vsync and hsync IRQ; PIA1: sound/VDG mode/FIRQ)
     ├── sam.h/.c         MC6883 SAM address multiplexer (set/clear bit-pair registers, write-through to RAM)
     ├── vdg.h/.c         MC6847 VDG, ANSI terminal rendering fallback
     ├── sdl_display.h/.c SDL2 display backend (text/SG4/CG1-6/RG1-6), built only when EMU09_SDL is defined
@@ -89,5 +89,6 @@ Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro
 ## Known limitations
 
 - Cassette I/O works by trapping the Color BASIC ROM routines (`coco_cassette_trap`); software that drives the cassette hardware directly does not work.
-- Joysticks need SDL: right = mouse, left = first game controller or keys (`sdl_display_get_left_joy`).
+- Joysticks need SDL: right = mouse, left = first game controller or keys (`sdl_display_get_joysticks`); F2 swaps them.
+- The display is rendered once per frame, so mid-frame video mode changes (timed with hsync) are not visible.
 - Only SG4 semigraphics is implemented (SG6/8/12/24 need the VDG EXT pin, unwired on stock CoCo 1/2).
