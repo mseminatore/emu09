@@ -60,6 +60,12 @@ vdg_mode_t vdg_decode_mode(uint8_t pia1b_output) {
     return mode;
 }
 
+int vdg_bytes_per_row(vdg_mode_t mode) {
+    if (!mode.graphics)
+        return 32;
+    return (mode.gm == 0 || mode.gm == 1 || mode.gm == 3 || mode.gm == 5) ? 16 : 32;
+}
+
 void vdg_init(vdg_t *vdg) {
     vdg->mode_bits = 0;
     vdg->dirty = true;

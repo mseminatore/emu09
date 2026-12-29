@@ -83,6 +83,21 @@ static void run_frame(void) {
 }
 #endif
 
+static void run_lines(int lines) {
+    coco.half_cycles += (uint64_t)lines * COCO_CYCLES_PER_LINE * 2;
+    coco_tick(&coco);
+}
+
+/* Show memory at $0400 as text, from the start of a frame */
+static void setup_video(void) {
+    setup();
+    memset(&bus.ram[0x0400], 0x8F, 0x2000); /* green blocks; %10001111 as graphics */
+    bus_write8(&bus, 0xFF22, 0xF8);
+    bus_write8(&bus, 0xFF23, 0x04);
+    bus_write8(&bus, 0xFF22, 0x00);
+    bus_write8(&bus, 0xFFC9, 0);            /* display offset $0400 */
+}
+
 /* Joystick value found the way BASIC does: highest DAC level still at or below it */
 static int read_axis(void) {
     int value = 0;
@@ -189,6 +204,45 @@ void test_coco_main(void) {
             TESTEX("262 lines from vsync to vsync", counted);
         }
     }
+    teardown();
+
+    SUITE("Line-by-line video");
+    setup_video();
+    run_lines(COCO_FIRST_VISIBLE_LINE + 96);
+    TESTEX("Half a text screen is 8 rows", coco.sam.video_addr == 0x0400 + 8 * 32);
+    bus_write8(&bus, 0xFF22, 0xF0);         /* RG6 for the lower half */
+    bus_write8(&bus, 0xFFC3, 0);
+    bus_write8(&bus, 0xFFC5, 0);
+    bus_write8(&bus, 0xFFCB, 0);            /* page flip: from the next frame */
+    run_lines(96);
+    TESTEX("Then graphics continues with a new row on each line",
+           coco.sam.video_addr == 0x0400 + 8 * 32 + 96 * 32);
+#ifdef EMU09_SDL
+    if (coco.sdl_display) {
+        const uint32_t *pixels = sdl_display_get_pixels(coco.sdl_display);
+        TESTEX("The last text line is text",
+               pixels[95 * COCO_SCREEN_W + 1] == pixels[95 * COCO_SCREEN_W]);
+        TESTEX("The first graphics line is graphics",
+               pixels[96 * COCO_SCREEN_W + 1] != pixels[96 * COCO_SCREEN_W]);
+    }
+#endif
+    run_lines(COCO_FIRST_VISIBLE_LINE + 1);
+    TESTEX("The next frame starts at the new offset", coco.sam.video_addr == 0x0C00 + 32);
+    teardown();
+
+    setup_video();
+    bus_write8(&bus, 0xFFC3, 0);            /* SG24: text with a row for each line */
+    bus_write8(&bus, 0xFFC5, 0);
+    bus.ram[0x0420] = 0x80;
+    run_lines(COCO_LINES_PER_FRAME);
+    TESTEX("SG24 uses 6K", coco.sam.video_addr == 0x0400 + 192 * 32);
+#ifdef EMU09_SDL
+    if (coco.sdl_display) {
+        const uint32_t *pixels = sdl_display_get_pixels(coco.sdl_display);
+        TESTEX("SG24 blocks can differ on every line",
+               pixels[0] != pixels[COCO_SCREEN_W] && pixels[0] == pixels[2 * COCO_SCREEN_W]);
+    }
+#endif
     teardown();
 
     SUITE("Cartridge");

@@ -26,10 +26,18 @@ typedef struct {
     uint16_t base_addr;
     uint16_t reg;       /* 16-bit combined register state */
     struct bus_t *bus;  /* for write-through to RAM */
+    uint16_t video_addr;   /* video address counter: start of the current row */
+    uint8_t  video_repeat; /* scan lines already shown from this row */
 } sam_t;
 
 void     sam_init(sam_t *sam, bus_t *bus, uint16_t base_addr);
 void     sam_reset(sam_t *sam);
+
+/* Video address counter. The display offset only takes effect at the start of a
+ * frame; the display mode is used live and sets how many scan lines show the
+ * same row of bytes. */
+void     sam_video_start(sam_t *sam);
+void     sam_video_next_line(sam_t *sam, int bytes_per_row);
 
 /* Decoded register fields */
 uint8_t  sam_get_video_mode(sam_t *sam);       /* V0-V2 (3 bits) */

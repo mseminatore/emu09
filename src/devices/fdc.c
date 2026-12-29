@@ -3,6 +3,12 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* The disk doesn't wait: a read ends even if the CPU never takes the data. The
+ * chip allows about 28 CPU cycles per byte. This is far more patient, counted in
+ * CPU steps. Disk BASIC's DSKINI relies on it: it starts a Read Address just to
+ * see whether the drive responds. */
+#define FDC_LOST_DATA_STEPS 500
+
 /* ---- Internal helpers ---- */
 
 static void fdc_set_intrq(fdc_t *fdc, bool active) {
@@ -17,12 +23,6 @@ static void fdc_set_drq(fdc_t *fdc, bool active) {
         fdc->status &= ~FDC_STAT_DRQ;
     if (fdc->drq_callback)
         fdc->drq_callback(fdc->callback_ctx, active);
-}
-
-/* Compute file offset for current track/sector */
-static long fdc_disk_offset(fdc_t *fdc) {
-    return (long)fdc->track * FDC_SECTORS_PER_TRACK * FDC_BYTES_PER_SECTOR
-         + (long)(fdc->sector - 1) * FDC_BYTES_PER_SECTOR;
 }
 
 /* Drive selected in DSKREG, or -1 if none */
@@ -41,34 +41,88 @@ static fdc_drive_t *fdc_active_drive(fdc_t *fdc) {
     return &fdc->drives[fdc->cur_drive];
 }
 
-/* Position the image at the current track/sector */
-static bool fdc_seek_to_sector(fdc_t *fdc, fdc_drive_t *drv) {
-    if (fdc->sector < 1 || fdc->sector > FDC_SECTORS_PER_TRACK) return false;
-    if (fdc->track >= drv->num_tracks) return false;
-    return fseek(drv->file, fdc_disk_offset(fdc), SEEK_SET) == 0;
+/* Position the image at a sector of the track under the head */
+static bool fdc_seek_to_sector(fdc_drive_t *drv, int sector) {
+    if (sector < 1 || sector > FDC_SECTORS_PER_TRACK) return false;
+    if (drv->head >= drv->num_tracks) return false;
+    long index = (long)drv->head * FDC_SECTORS_PER_TRACK + (sector - 1);
+    return fseek(drv->file, index * FDC_BYTES_PER_SECTOR, SEEK_SET) == 0;
 }
 
-/* Read a sector from the .DSK file into the buffer */
-static bool fdc_read_sector_from_disk(fdc_t *fdc) {
-    fdc_drive_t *drv = fdc_active_drive(fdc);
-    if (!drv || !fdc_seek_to_sector(fdc, drv)) return false;
+/* The controller finds a sector by comparing its registers with the sector IDs,
+ * so the track register has to match the track under the head */
+static bool fdc_find_sector(fdc_t *fdc, fdc_drive_t *drv) {
+    return fdc->track == drv->head && fdc_seek_to_sector(drv, fdc->sector);
+}
 
-    size_t n = fread(fdc->sector_buf, 1, FDC_BYTES_PER_SECTOR, drv->file);
+/* Read a sector from the .DSK file, which must be positioned at it */
+static void fdc_read_image(fdc_drive_t *drv, uint8_t *buf) {
+    size_t n = fread(buf, 1, FDC_BYTES_PER_SECTOR, drv->file);
     if (n < FDC_BYTES_PER_SECTOR)
-        memset(fdc->sector_buf + n, 0, FDC_BYTES_PER_SECTOR - n);
-    return true;
+        memset(buf + n, 0, FDC_BYTES_PER_SECTOR - n);
 }
 
-/* Write sector buffer to the .DSK file */
-static bool fdc_write_sector_to_disk(fdc_t *fdc) {
-    fdc_drive_t *drv = fdc_active_drive(fdc);
-    if (!drv || drv->write_protect || !fdc_seek_to_sector(fdc, drv)) return false;
-
-    if (fwrite(fdc->sector_buf, 1, FDC_BYTES_PER_SECTOR, drv->file)
-            != FDC_BYTES_PER_SECTOR)
+/* Write a sector to the .DSK file, which must be positioned at it */
+static bool fdc_write_image(fdc_drive_t *drv, const uint8_t *buf) {
+    if (fwrite(buf, 1, FDC_BYTES_PER_SECTOR, drv->file) != FDC_BYTES_PER_SECTOR)
         return false;
     fflush(drv->file);
     return true;
+}
+
+/* Send the first `length` bytes of the buffer to the CPU */
+static void fdc_start_read(fdc_t *fdc, int length) {
+    fdc->buf_pos = 0;
+    fdc->buf_len = length;
+    fdc->unread_steps = 0;
+    fdc->writing = false;
+    fdc->status = FDC_STAT_BUSY;
+    /* Present first byte */
+    fdc->data = fdc->buf[0];
+    fdc_set_drq(fdc, true);
+}
+
+static void fdc_fail(fdc_t *fdc, uint8_t status) {
+    fdc->status = status;
+    fdc_set_intrq(fdc, true);
+}
+
+/* CRC-CCITT as the WD1793 computes it, starting with the three $A1 sync bytes */
+static uint16_t fdc_crc(const uint8_t *data, int length) {
+    uint16_t crc = 0xFFFF;
+    for (int i = 0; i < length; i++) {
+        crc ^= (uint16_t)(data[i] << 8);
+        for (int bit = 0; bit < 8; bit++)
+            crc = (uint16_t)((crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1);
+    }
+    return crc;
+}
+
+/* Append `count` copies of a byte */
+static uint8_t *put_bytes(uint8_t *p, int count, uint8_t value) {
+    memset(p, value, (size_t)count);
+    return p + count;
+}
+
+/* Append the CRC of everything since `start` */
+static uint8_t *put_crc(uint8_t *p, const uint8_t *start) {
+    uint16_t crc = fdc_crc(start, (int)(p - start));
+    *p++ = (uint8_t)(crc >> 8);
+    *p++ = (uint8_t)crc;
+    return p;
+}
+
+/* Append a sector ID field: sync, mark, track, side, sector, size, CRC */
+#define ID_FIELD_BYTES 10
+static uint8_t *put_id_field(uint8_t *p, int track, int sector) {
+    uint8_t *start = p;
+    p = put_bytes(p, 3, 0xA1);
+    *p++ = 0xFE;
+    *p++ = (uint8_t)track;
+    *p++ = 0;                /* side */
+    *p++ = (uint8_t)sector;
+    *p++ = 1;                /* 256 bytes */
+    return put_crc(p, start);
 }
 
 /* Fail a write command if the drive is empty or write-protected */
@@ -76,60 +130,123 @@ static bool fdc_refuse_write(fdc_t *fdc) {
     fdc_drive_t *drv = fdc_active_drive(fdc);
     if (drv && !drv->write_protect)
         return false;
-    fdc->status = drv ? FDC_STAT_WRITE_PROT : FDC_STAT_NOT_READY;
-    fdc_set_intrq(fdc, true);
+    fdc_fail(fdc, drv ? FDC_STAT_WRITE_PROT : FDC_STAT_NOT_READY);
     return true;
 }
 
 /* ---- Command execution ---- */
 
-static void fdc_cmd_restore(fdc_t *fdc) {
-    fdc->track = 0;
-    fdc->status = FDC_STAT_TRACK0;
+/* Finish a Type I command */
+static void fdc_seek_done(fdc_t *fdc) {
+    int head = fdc->cur_drive >= 0 ? fdc->drives[fdc->cur_drive].head : fdc->track;
+    fdc->status = (head == 0) ? FDC_STAT_TRACK0 : 0;
     fdc_set_intrq(fdc, true);
 }
 
+/* Move the head, which stops at either end */
+static void fdc_move_head(fdc_t *fdc, int tracks) {
+    if (fdc->cur_drive < 0)
+        return;
+    int *head = &fdc->drives[fdc->cur_drive].head;
+    *head += tracks;
+    if (*head < 0) *head = 0;
+    if (*head >= FDC_MAX_TRACKS) *head = FDC_MAX_TRACKS - 1;
+}
+
+static void fdc_cmd_restore(fdc_t *fdc) {
+    fdc_move_head(fdc, -FDC_MAX_TRACKS);
+    fdc->track = 0;
+    fdc_seek_done(fdc);
+}
+
 static void fdc_cmd_seek(fdc_t *fdc) {
+    /* Steps as many tracks as the registers differ by */
+    fdc_move_head(fdc, (int)fdc->data - (int)fdc->track);
     fdc->track = fdc->data;
-    fdc->status = (fdc->track == 0) ? FDC_STAT_TRACK0 : 0;
-    fdc_set_intrq(fdc, true);
+    fdc_seek_done(fdc);
 }
 
 static void fdc_cmd_step(fdc_t *fdc, int direction, bool update) {
     if (direction != 0)
         fdc->step_dir = direction;
-    int new_track = (int)fdc->track + fdc->step_dir;
-    if (new_track < 0) new_track = 0;
-    if (new_track >= FDC_MAX_TRACKS) new_track = FDC_MAX_TRACKS - 1;
-    if (update)
+    fdc_move_head(fdc, fdc->step_dir);
+    if (update) {
+        int new_track = (int)fdc->track + fdc->step_dir;
+        if (new_track < 0) new_track = 0;
+        if (new_track >= FDC_MAX_TRACKS) new_track = FDC_MAX_TRACKS - 1;
         fdc->track = (uint8_t)new_track;
-    fdc->status = (fdc->track == 0) ? FDC_STAT_TRACK0 : 0;
-    fdc_set_intrq(fdc, true);
+    }
+    fdc_seek_done(fdc);
 }
 
 static void fdc_cmd_read_sector(fdc_t *fdc) {
-    if (!fdc_read_sector_from_disk(fdc)) {
-        fdc->status = FDC_STAT_RNF;
-        fdc_set_intrq(fdc, true);
+    fdc_drive_t *drv = fdc_active_drive(fdc);
+    if (!drv || !fdc_find_sector(fdc, drv)) {
+        fdc_fail(fdc, FDC_STAT_RNF);
         return;
     }
-    fdc->buf_pos = 0;
-    fdc->buf_len = FDC_BYTES_PER_SECTOR;
-    fdc->writing = false;
-    fdc->status = FDC_STAT_BUSY;
-    /* Present first byte */
-    fdc->data = fdc->sector_buf[0];
-    fdc_set_drq(fdc, true);
+    fdc_read_image(drv, fdc->buf);
+    fdc_start_read(fdc, FDC_BYTES_PER_SECTOR);
+}
+
+/* Read Address: the next sector ID to pass the head. Repeating the command
+ * walks around the track. */
+static void fdc_cmd_read_address(fdc_t *fdc) {
+    fdc_drive_t *drv = fdc_active_drive(fdc);
+    if (!drv || drv->head >= drv->num_tracks) {
+        fdc_fail(fdc, FDC_STAT_RNF);
+        return;
+    }
+    uint8_t field[ID_FIELD_BYTES];
+    put_id_field(field, drv->head, drv->next_id + 1);
+    drv->next_id = (drv->next_id + 1) % FDC_SECTORS_PER_TRACK;
+
+    memcpy(fdc->buf, field + 4, 6);      /* without sync and mark */
+    fdc->sector = (uint8_t)drv->head;    /* the chip puts the track here */
+    fdc_start_read(fdc, 6);
+}
+
+/* Read Track: everything from one index hole to the next. The image only holds
+ * the data, so the rest is recreated as DSKINI lays it out. */
+static void fdc_cmd_read_track(fdc_t *fdc) {
+    fdc_drive_t *drv = fdc_active_drive(fdc);
+    if (!drv) {
+        fdc_fail(fdc, FDC_STAT_NOT_READY);
+        return;
+    }
+    uint8_t *p = put_bytes(fdc->buf, 32, 0x4E);
+    for (int sector = 1; sector <= FDC_SECTORS_PER_TRACK; sector++) {
+        if (!fdc_seek_to_sector(drv, sector))
+            break; /* past the end of the image: unformatted */
+        p = put_bytes(p, 8, 0x00);
+        p = put_id_field(p, drv->head, sector);
+        p = put_bytes(p, 22, 0x4E);
+        p = put_bytes(p, 12, 0x00);
+
+        uint8_t *start = p;
+        p = put_bytes(p, 3, 0xA1);
+        *p++ = 0xFB;
+        fdc_read_image(drv, p);
+        p = put_crc(p + FDC_BYTES_PER_SECTOR, start);
+        p = put_bytes(p, 24, 0x4E);
+    }
+    put_bytes(p, (int)(fdc->buf + FDC_TRACK_BYTES - p), 0x4E);
+    drv->next_id = 0;
+    fdc_start_read(fdc, FDC_TRACK_BYTES);
 }
 
 static void fdc_cmd_write_sector(fdc_t *fdc) {
     if (fdc_refuse_write(fdc))
         return;
+    if (!fdc_find_sector(fdc, fdc_active_drive(fdc))) {
+        fdc_fail(fdc, FDC_STAT_RNF);
+        return;
+    }
     fdc->buf_pos = 0;
     fdc->buf_len = FDC_BYTES_PER_SECTOR;
     fdc->writing = true;
     fdc->status = FDC_STAT_BUSY;
-    memset(fdc->sector_buf, 0, FDC_BYTES_PER_SECTOR);
+    memset(fdc->buf, 0, FDC_BYTES_PER_SECTOR);
     fdc_set_drq(fdc, true);
 }
 
@@ -148,6 +265,7 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
     fdc->command = cmd;
     /* Clear state from any in-progress transfer */
     fdc_set_intrq(fdc, false);
+    fdc->buf_len = 0;
     fdc->formatting = false;
     fdc->drq_pending = false;
     fdc->completion_delay = 0;
@@ -175,20 +293,14 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
         switch (type >> 4) {
         case 0x8: case 0x9: fdc_cmd_read_sector(fdc); break;
         case 0xA: case 0xB: fdc_cmd_write_sector(fdc); break;
-        case 0xC: /* Read Address — not commonly used, stub */
-            fdc->status = 0;
-            fdc_set_intrq(fdc, true);
-            break;
-        case 0xE: /* Read Track — stub */
-            fdc->status = 0;
-            fdc_set_intrq(fdc, true);
-            break;
+        case 0xC: fdc_cmd_read_address(fdc); break;
+        case 0xE: fdc_cmd_read_track(fdc); break;
         case 0xF: /* Write Track (format) */
             if (fdc_refuse_write(fdc))
                 break;
             fdc->status = FDC_STAT_BUSY;
             fdc->formatting = true;
-            fdc->format_count = 6250; /* bytes per revolution */
+            fdc->format_count = FDC_TRACK_BYTES;
             fdc->wt_state = WT_IDLE;
             fdc->wt_count = 0;
             fdc_set_drq(fdc, true);
@@ -218,10 +330,11 @@ static uint8_t fdc_device_read(void *ctx, uint16_t addr) {
 
     case 0x0B: /* $FF4B — Data register */
         if (fdc->buf_len > 0 && !fdc->writing) {
+            fdc->unread_steps = 0;
             uint8_t val = fdc->data;
             fdc->buf_pos++;
-            if (fdc->buf_pos < FDC_BYTES_PER_SECTOR) {
-                fdc->data = fdc->sector_buf[fdc->buf_pos];
+            if (fdc->buf_pos < fdc->buf_len) {
+                fdc->data = fdc->buf[fdc->buf_pos];
                 /* Clear DRQ (unhalt CPU), schedule re-assert on next tick */
                 fdc_set_drq(fdc, false);
                 fdc->drq_pending = true;
@@ -284,12 +397,11 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
                     { fdc->wt_state = WT_DATA; fdc->wt_count = 0; }
                 break;
             case WT_DATA:
-                fdc->sector_buf[fdc->wt_count++] = val;
+                fdc->buf[fdc->wt_count++] = val;
                 if (fdc->wt_count >= FDC_BYTES_PER_SECTOR) {
-                    uint8_t saved = fdc->sector;
-                    fdc->sector = fdc->wt_sector_id;
-                    fdc_write_sector_to_disk(fdc);
-                    fdc->sector = saved;
+                    fdc_drive_t *drv = fdc_active_drive(fdc);
+                    if (drv && fdc_seek_to_sector(drv, fdc->wt_sector_id))
+                        fdc_write_image(drv, fdc->buf);
                     fdc->wt_state = WT_IDLE;
                 }
                 break;
@@ -305,11 +417,12 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
                 fdc->drq_pending = true;
             }
         } else if (fdc->buf_len > 0 && fdc->writing) {
-            fdc->sector_buf[fdc->buf_pos] = val;
+            fdc->buf[fdc->buf_pos] = val;
             fdc->buf_pos++;
-            if (fdc->buf_pos >= FDC_BYTES_PER_SECTOR) {
+            if (fdc->buf_pos >= fdc->buf_len) {
                 /* Write complete — flush to disk */
-                if (!fdc_write_sector_to_disk(fdc))
+                fdc_drive_t *drv = fdc_active_drive(fdc);
+                if (!drv || !fdc_find_sector(fdc, drv) || !fdc_write_image(drv, fdc->buf))
                     fdc->status |= FDC_STAT_WRITE_FAULT;
                 fdc->buf_len = 0;
                 fdc->status &= ~FDC_STAT_BUSY;
@@ -348,6 +461,8 @@ void fdc_reset(fdc_t *fdc) {
     fdc->drq_pending = false;
     fdc->completion_delay = 0;
     fdc->step_dir = 1;
+    for (int i = 0; i < FDC_NUM_DRIVES; i++)
+        fdc->drives[i].head = 0;
 }
 
 bool fdc_mount_disk(fdc_t *fdc, int drive, const char *filename) {
@@ -412,6 +527,13 @@ void fdc_tick(fdc_t *fdc) {
     if (fdc->drq_pending) {
         fdc->drq_pending = false;
         fdc_set_drq(fdc, true);
+    }
+
+    if (fdc->buf_len > 0 && !fdc->writing &&
+        ++fdc->unread_steps >= FDC_LOST_DATA_STEPS) {
+        fdc->buf_len = 0;
+        fdc_set_drq(fdc, false);
+        fdc_fail(fdc, FDC_STAT_LOST_DATA);
     }
 
     /* Deferred Read Sector completion: wait for the CPU to execute

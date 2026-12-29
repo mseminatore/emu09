@@ -21,6 +21,10 @@
 #define COCO_CPU_FREQ          895000
 #define COCO_CYCLES_PER_LINE   57
 #define COCO_LINES_PER_FRAME   262
+/* The 192 visible lines end at vertical sync */
+#define COCO_FIRST_VISIBLE_LINE  (COCO_LINES_PER_FRAME - 192)
+/* CPU cycles from horizontal sync to the left edge of the picture (approximate) */
+#define COCO_CYCLES_TO_PICTURE 16
 #define COCO_CYCLES_PER_FRAME  (COCO_CYCLES_PER_LINE * COCO_LINES_PER_FRAME)
 #define COCO_FRAME_US          ((unsigned)(COCO_CYCLES_PER_FRAME * 1000000ull / COCO_CPU_FREQ))
 
@@ -40,11 +44,11 @@ typedef struct {
     uint64_t   half_cycles;
     uint64_t   last_line;          /* half_cycles at last horizontal sync */
     int        line;               /* lines since last vertical sync */
+    bool       line_drawn;         /* picture part of this line has started */
     bool       frame_done;         /* vertical sync happened since last coco_tick */
     throttle_t throttle;           /* paces frames in real time */
     bool       unlimited_speed;    /* run as fast as the host allows (for tests) */
     bool       vdg_enabled;        /* whether to render VDG output */
-    bool       refresh_pending;    /* display refresh deferred until after IRQ */
     uint8_t    vdg_latched_mode;   /* VDG mode latched from PIA1 PB writes */
 
     /* Joystick: 4 axes (0-63), selected by PIA0 CA2/CB2 mux */

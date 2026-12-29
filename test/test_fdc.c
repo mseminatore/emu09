@@ -180,6 +180,80 @@ void test_fdc_main(void) {
     fdc_unmount_disk(&fdc, 0);
     cleanup_test_dsk();
 
+    SUITE("Read Address and Read Track");
+
+    {
+        FILE *f = fopen(TEST_DSK, "wb");  /* 2 tracks; each byte is its sector's index */
+        for (int i = 0; f && i < 2 * 18 * 256; i++) fputc(i / 256, f);
+        if (f) fclose(f);
+    }
+    bus_init(&bus);
+    fdc_init(&fdc, &bus);
+    fdc_reset(&fdc);
+    fdc_set_callbacks(&fdc, NULL, test_intrq_cb, test_drq_cb);
+    fdc_mount_disk(&fdc, 0, TEST_DSK);
+    bus_write8(&bus, 0xFF40, DSKREG_DRIVE0);
+
+    bus_write8(&bus, 0xFF48, 0x43);       /* Step In, track register unchanged */
+    TESTEX("Step without update keeps the track register", bus_read8(&bus, 0xFF49) == 0);
+    bus_write8(&bus, 0xFF4A, 1);
+    bus_write8(&bus, 0xFF48, 0x80);
+    TESTEX("Read fails when the track register is wrong",
+           (bus_read8(&bus, 0xFF48) & FDC_STAT_RNF) != 0);
+    bus_write8(&bus, 0xFF48, 0xA0);
+    TESTEX("Write fails when the track register is wrong",
+           (bus_read8(&bus, 0xFF48) & FDC_STAT_RNF) != 0);
+
+    test_intrq_fired = false;
+    bus_write8(&bus, 0xFF48, 0xC0);       /* Read Address */
+    uint8_t id[6];
+    for (int i = 0; i < 6; i++)
+        id[i] = bus_read8(&bus, 0xFF4B);
+    TESTEX("ID gives track 1, side 0, sector 1, size 256",
+           id[0] == 1 && id[1] == 0 && id[2] == 1 && id[3] == 1);
+    TESTEX("ID has the right CRC", id[4] == 0x8C && id[5] == 0xB8);
+    fdc_tick(&fdc);
+    fdc_tick(&fdc);
+    TESTEX("Finishes after 6 bytes",
+           test_intrq_fired && (bus_read8(&bus, 0xFF48) & (FDC_STAT_BUSY | FDC_STAT_DRQ)) == 0);
+    TESTEX("Track number is put in the sector register", bus_read8(&bus, 0xFF4A) == 1);
+    bus_write8(&bus, 0xFF48, 0xC0);
+    bus_read8(&bus, 0xFF4B);
+    bus_read8(&bus, 0xFF4B);
+    TESTEX("The next one gives sector 2", bus_read8(&bus, 0xFF4B) == 2);
+
+    test_intrq_fired = false;
+    bus_write8(&bus, 0xFF48, 0xC0);       /* DSKINI does this, without reading the ID */
+    for (int i = 0; i < 1000; i++)
+        fdc_tick(&fdc);
+    TESTEX("Finishes with lost data if nothing reads it",
+           test_intrq_fired && bus_read8(&bus, 0xFF48) == FDC_STAT_LOST_DATA);
+
+    bus_write8(&bus, 0xFF48, 0xE0);       /* Read Track */
+    static uint8_t raw[FDC_TRACK_BYTES];
+    int raw_len = 0;
+    while ((fdc.status & FDC_STAT_BUSY) && raw_len < FDC_TRACK_BYTES)
+        raw[raw_len++] = bus_read8(&bus, 0xFF4B);
+    TESTEX("Read Track sends a whole revolution",
+           raw_len == FDC_TRACK_BYTES && !(fdc.status & FDC_STAT_BUSY));
+    int good_sectors = 0;
+    for (int i = 0; i + 300 < raw_len; i++) {
+        if (raw[i] == 0xA1 && raw[i + 1] == 0xFE && raw[i + 2] == 1) {
+            const uint8_t *mark = memchr(&raw[i + 10], 0xFB, 60);
+            if (mark && raw[i + 4] == good_sectors + 1 &&
+                mark[1] == 18 + good_sectors && mark[256] == 18 + good_sectors)
+                good_sectors++;
+        }
+    }
+    TESTEX("It has all 18 sectors with their data", good_sectors == 18);
+
+    bus_write8(&bus, 0xFF40, DSKREG_DRIVE1);
+    bus_write8(&bus, 0xFF48, 0xC0);
+    TESTEX("Read Address on an empty drive fails",
+           (bus_read8(&bus, 0xFF48) & FDC_STAT_RNF) != 0);
+    fdc_unmount_disk(&fdc, 0);
+    cleanup_test_dsk();
+
     SUITE("Force Interrupt");
 
     bus_init(&bus);

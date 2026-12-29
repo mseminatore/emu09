@@ -5,8 +5,6 @@
 #include <string.h>
 #include <SDL.h>
 #include "sdl_display.h"
-#include "bus.h"
-#include "sam.h"
 #include "vdg.h"
 #include "keyboard.h"
 
@@ -283,168 +281,79 @@ void sdl_display_shutdown(sdl_display_t *disp) {
     SDL_Quit();
 }
 
-/* Draw a single character glyph at character position (cx, cy) */
-static void draw_char(uint32_t *pixels, int cx, int cy, uint8_t ch_code,
-                      uint32_t fg, uint32_t bg) {
-    uint8_t glyph_idx = ch_code & 0x3F;
-    const uint8_t *glyph = coco_font[glyph_idx];
+/* One scan line of text and semigraphics-4 blocks */
+static void draw_text_line(uint32_t *out, const uint8_t *data, int glyph_row, bool css) {
+    uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;
+    uint32_t bg = css ? COLOR_BG_CSS1 : COLOR_BG_CSS0;
 
-    int px = cx * COCO_CHAR_W;
-    int py = cy * COCO_CHAR_H;
+    for (int col = 0; col < COCO_SCREEN_W / COCO_CHAR_W; col++) {
+        uint8_t byte = data[col];
+        uint32_t on = fg, off = bg;
+        uint8_t bits;
+        if (byte & 0x80) {
+            /* Bits 3-0: top left, top right, bottom left, bottom right */
+            uint8_t halves = (glyph_row < COCO_CHAR_H / 2) ? byte >> 2 : byte;
+            bits = (uint8_t)(((halves & 2) ? 0xF0 : 0) | ((halves & 1) ? 0x0F : 0));
+            on = sg4_colors[(byte >> 4) & 0x07];
+            off = 0xFF000000;
+        } else {
+            bits = coco_font[byte & 0x3F][glyph_row];
+            if (byte & 0x40) /* inverse video */
+                bits = (uint8_t)~bits;
+        }
+        for (int i = 0; i < COCO_CHAR_W; i++)
+            *out++ = (bits & (0x80 >> i)) ? on : off;
+    }
+}
 
-    for (int row = 0; row < COCO_CHAR_H; row++) {
-        uint8_t bits = glyph[row];
-        for (int col = 0; col < COCO_CHAR_W; col++) {
-            int x = px + col;
-            int y = py + row;
-            if (x < COCO_SCREEN_W && y < COCO_SCREEN_H) {
-                pixels[y * COCO_SCREEN_W + x] = (bits & (0x80 >> col)) ? fg : bg;
-            }
+/* One scan line of graphics:
+ *   GM  Mode  Width  Colors  Bytes/row
+ *   0   CG1   64     4       16
+ *   1   RG1   128    2       16
+ *   2   CG2   128    4       32
+ *   3   RG2   128    2       16
+ *   4   CG3   128    4       32
+ *   5   RG3   128    2       16
+ *   6   CG6   128    4       32
+ *   7   RG6   256    2       32
+ */
+static void draw_graphics_line(uint32_t *out, const uint8_t *data, vdg_mode_t mode) {
+    bool two_color = (mode.gm & 1) != 0;
+    int bytes = vdg_bytes_per_row(mode);
+    int bpp = two_color ? 1 : 2;
+    int scale = COCO_SCREEN_W / (bytes * 8 / bpp);
+    const uint32_t *pal4 = mode.css ? gfx_4color_css1 : gfx_4color_css0;
+    uint32_t fg2 = mode.css ? GFX_2COLOR_FG_CSS1 : GFX_2COLOR_FG_CSS0;
+
+    for (int col = 0; col < bytes; col++) {
+        for (int shift = 8 - bpp; shift >= 0; shift -= bpp) {
+            uint8_t value = data[col] >> shift;
+            uint32_t color = two_color ? ((value & 1) ? fg2 : GFX_2COLOR_BG)
+                                       : pal4[value & 3];
+            for (int i = 0; i < scale; i++)
+                *out++ = color;
         }
     }
 }
 
-/* Draw a semigraphics-4 block at character position (cx, cy) */
-static void draw_sg4(uint32_t *pixels, int cx, int cy, uint8_t byte) {
-    int color_idx = (byte >> 4) & 0x07;
-    uint32_t color = sg4_colors[color_idx];
+void sdl_display_draw_line(sdl_display_t *disp, int line, const uint8_t *data,
+                           uint8_t vdg_mode_bits) {
+    if (!disp || line < 0 || line >= COCO_SCREEN_H) return;
 
-    bool tl = (byte & 0x08) != 0;
-    bool tr = (byte & 0x04) != 0;
-    bool bl = (byte & 0x02) != 0;
-    bool br = (byte & 0x01) != 0;
-
-    int px = cx * COCO_CHAR_W;
-    int py = cy * COCO_CHAR_H;
-    int half_w = COCO_CHAR_W / 2;
-    int half_h = COCO_CHAR_H / 2;
-
-    for (int row = 0; row < COCO_CHAR_H; row++) {
-        for (int col = 0; col < COCO_CHAR_W; col++) {
-            bool top = row < half_h;
-            bool left = col < half_w;
-            bool lit = (top && left && tl) || (top && !left && tr) ||
-                       (!top && left && bl) || (!top && !left && br);
-            int x = px + col;
-            int y = py + row;
-            if (x < COCO_SCREEN_W && y < COCO_SCREEN_H) {
-                pixels[y * COCO_SCREEN_W + x] = lit ? color : 0xFF000000;
-            }
-        }
-    }
-}
-
-void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
-                         uint8_t vdg_mode_bits) {
-    if (!disp) return;
-
-    uint16_t vram_base = sam_get_video_base(sam);
     vdg_mode_t mode = vdg_decode_mode(vdg_mode_bits);
-    bool css = mode.css;
+    uint32_t *out = &disp->pixels[line * COCO_SCREEN_W];
+    if (mode.graphics)
+        draw_graphics_line(out, data, mode);
+    else
+        draw_text_line(out, data, line % COCO_CHAR_H, mode.css);
+}
 
-    /* Read current video RAM */
-    uint8_t screen[512];
-    for (int i = 0; i < 512; i++)
-        screen[i] = bus_read8(bus, (uint16_t)(vram_base + i));
+const uint32_t *sdl_display_get_pixels(const sdl_display_t *disp) {
+    return disp->pixels;
+}
 
-    /* Render pixel buffer from VRAM every frame */
-    if (mode.graphics) {
-        uint8_t gm = mode.gm;
-
-        /*
-         * VDG graphics modes (AG=1):
-         *   GM  Mode  Native res  Colors  Bits/px  Bytes/row
-         *   0   CG1   64×64       4       2        16
-         *   1   RG1   128×64      2       1        16
-         *   2   CG2   128×64      4       2        32
-         *   3   RG2   128×96      2       1        16
-         *   4   CG3   128×96      4       2        32
-         *   5   RG3   128×192     2       1        16
-         *   6   CG6   128×192     4       2        32
-         *   7   RG6   256×192     2       1        32
-         */
-        static const struct {
-            int width;        /* native pixel width */
-            int bytes_per_row;
-            int bpp;          /* bits per pixel: 1 or 2 */
-        } gfx_modes[8] = {
-            { 64, 16, 2}, /* CG1 */
-            {128, 16, 1}, /* RG1 */
-            {128, 32, 2}, /* CG2 */
-            {128, 16, 1}, /* RG2 */
-            {128, 32, 2}, /* CG3 */
-            {128, 16, 1}, /* RG3 */
-            {128, 32, 2}, /* CG6 */
-            {256, 32, 1}, /* RG6 */
-        };
-
-        int native_w = gfx_modes[gm].width;
-        int bpr = gfx_modes[gm].bytes_per_row;
-        int bpp = gfx_modes[gm].bpp;
-
-        int scale_x = COCO_SCREEN_W / native_w;
-
-        /* The SAM steps through memory, so its mode (V0-V2) sets how many scan
-         * lines each row of bytes is repeated for. It normally matches the VDG
-         * mode, but programs can mix them (Mega-Bug: RG6 with doubled rows). */
-        static const uint8_t sam_lines_per_row[8] = { 12, 3, 3, 2, 2, 1, 1, 1 };
-        int lines_per_row = sam_lines_per_row[sam_get_video_mode(sam)];
-
-        const uint32_t *pal4 = css ? gfx_4color_css1 : gfx_4color_css0;
-        uint32_t fg2 = css ? GFX_2COLOR_FG_CSS1 : GFX_2COLOR_FG_CSS0;
-
-        for (int line = 0; line < COCO_SCREEN_H; line++) {
-            uint16_t row_addr = (uint16_t)(vram_base + (line / lines_per_row) * bpr);
-            int px = 0; /* output pixel x */
-
-            for (int col = 0; col < bpr; col++) {
-                uint8_t byte = bus_read8(bus, (uint16_t)(row_addr + col));
-
-                if (bpp == 2) {
-                    /* 4-color: 4 pixels per byte (2 bits each, MSB first) */
-                    for (int bit = 6; bit >= 0; bit -= 2) {
-                        uint32_t color = pal4[(byte >> bit) & 0x03];
-                        for (int sx = 0; sx < scale_x; sx++) {
-                            int out_x = px * scale_x + sx;
-                            if (out_x < COCO_SCREEN_W) {
-                                disp->pixels[line * COCO_SCREEN_W + out_x] = color;
-                            }
-                        }
-                        px++;
-                    }
-                } else {
-                    /* 2-color: 8 pixels per byte (1 bit each, MSB first) */
-                    for (int bit = 7; bit >= 0; bit--) {
-                        uint32_t color = (byte & (1 << bit)) ? fg2 : GFX_2COLOR_BG;
-                        for (int sx = 0; sx < scale_x; sx++) {
-                            int out_x = px * scale_x + sx;
-                            if (out_x < COCO_SCREEN_W) {
-                                disp->pixels[line * COCO_SCREEN_W + out_x] = color;
-                            }
-                        }
-                        px++;
-                    }
-                }
-            }
-        }
-    } else {
-        /* Text / SG4 mode — 32 columns × 16 rows */
-        uint32_t fg = css ? COLOR_FG_CSS1 : COLOR_FG_CSS0;
-        uint32_t bg = css ? COLOR_BG_CSS1 : COLOR_BG_CSS0;
-        for (int row = 0; row < 16; row++) {
-            for (int col = 0; col < 32; col++) {
-                uint8_t byte = screen[row * 32 + col];
-                if (byte & 0x80) {
-                    draw_sg4(disp->pixels, col, row, byte);
-                } else if (byte & 0x40) {
-                    /* Inverse video */
-                    draw_char(disp->pixels, col, row, byte, bg, fg);
-                } else {
-                    draw_char(disp->pixels, col, row, byte, fg, bg);
-                }
-            }
-        }
-    }
+void sdl_display_present(sdl_display_t *disp) {
+    if (!disp) return;
 
     SDL_UpdateTexture(disp->texture, NULL, disp->pixels,
                       COCO_SCREEN_W * sizeof(uint32_t));

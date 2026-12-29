@@ -13,18 +13,21 @@
 #define COCO_CHAR_H    12
 #define COCO_SCALE     3
 
-#include "bus.h"
-#include "sam.h"
-
 typedef struct sdl_display sdl_display_t;
 
 /* Lifecycle */
 sdl_display_t *sdl_display_init(void);
 void sdl_display_shutdown(sdl_display_t *disp);
 
-/* Render one frame from video RAM */
-void sdl_display_refresh(sdl_display_t *disp, bus_t *bus, sam_t *sam,
-                         uint8_t vdg_mode_bits);
+/* Draw one of the 192 scan lines from the 16 or 32 bytes of video memory it shows */
+void sdl_display_draw_line(sdl_display_t *disp, int line, const uint8_t *data,
+                           uint8_t vdg_mode_bits);
+
+/* Show the lines drawn so far in the window */
+void sdl_display_present(sdl_display_t *disp);
+
+/* The picture as COCO_SCREEN_W x COCO_SCREEN_H ARGB pixels */
+const uint32_t *sdl_display_get_pixels(const sdl_display_t *disp);
 
 /* Poll SDL events. Returns key code for CoCo, or 0 if none.
    Sets *key_down to true on press, false on release.

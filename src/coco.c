@@ -162,11 +162,11 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->half_cycles = 0;
     coco->last_line = 0;
     coco->line = 0;
+    coco->line_drawn = false;
     coco->frame_done = false;
     coco->throttle.next_us = 0;
     coco->unlimited_speed = false;
     coco->vdg_enabled = true;
-    coco->refresh_pending = false;
     coco->vdg_latched_mode = 0;
 
     /* Joystick: default to center position */
@@ -243,12 +243,42 @@ void coco_reset(coco_t *coco) {
     fdc_reset(&coco->fdc);
     coco->last_line = coco->half_cycles;
     coco->line = 0;
+    coco->line_drawn = false;
 }
 
-/* Generate the video sync signals that are due by the current machine time */
-static void update_video_sync(coco_t *coco) {
-    while (coco->half_cycles - coco->last_line >= COCO_CYCLES_PER_LINE * 2) {
+/* Fetch and draw the current scan line, using the video mode set at this moment */
+static void draw_scan_line(coco_t *coco) {
+    int row = coco->line - COCO_FIRST_VISIBLE_LINE;
+    if (row < 0)
+        return;
+    if (row == 0)
+        sam_video_start(&coco->sam);
+
+    int bytes = vdg_bytes_per_row(vdg_decode_mode(coco->vdg_latched_mode));
+#ifdef EMU09_SDL
+    if (coco->sdl_display) {
+        /* The video hardware always sees RAM, never ROM or I/O */
+        uint8_t data[32];
+        for (int i = 0; i < bytes; i++)
+            data[i] = coco->bus->ram[(uint16_t)(coco->sam.video_addr + i)];
+        sdl_display_draw_line(coco->sdl_display, row, data, coco->vdg_latched_mode);
+    }
+#endif
+    sam_video_next_line(&coco->sam, bytes);
+}
+
+/* Bring the video hardware up to the current machine time */
+static void update_video(coco_t *coco) {
+    for (;;) {
+        uint64_t elapsed = coco->half_cycles - coco->last_line;
+        if (!coco->line_drawn && elapsed >= COCO_CYCLES_TO_PICTURE * 2) {
+            coco->line_drawn = true;
+            draw_scan_line(coco);
+        }
+        if (elapsed < COCO_CYCLES_PER_LINE * 2)
+            return;
         coco->last_line += COCO_CYCLES_PER_LINE * 2;
+        coco->line_drawn = false;
 
         /* Horizontal sync → PIA0 CA1 → IRQ, if the program enables it */
         pia_set_ca1(&coco->pia0, true);
@@ -292,7 +322,7 @@ int coco_step(coco_t *coco) {
             coco->half_cycles += coco->bus->ram_accesses - ram_before;
     }
 
-    update_video_sync(coco);
+    update_video(coco);
 
     /* FDC needs per-step DRQ re-assertion for HALT-driven transfers */
     fdc_tick(&coco->fdc);
@@ -338,20 +368,14 @@ void coco_tick(coco_t *coco) {
     sound_flush(coco->sound, coco->half_cycles / 2);
 #endif
 
-    update_video_sync(coco);
+    update_video(coco);
 
-    /*
-     * Two-phase frame rendering:
-     * Phase 1 (first coco_tick after vsync): wait for real time, set refresh_pending
-     * Phase 2 (next coco_tick): refresh display after the vsync IRQ handler has run
-     */
+    /* Once per frame, just after its last line was drawn */
+    if (coco->frame_done) {
+        coco->frame_done = false;
 
-    /* Phase 2: deferred display refresh (IRQ handler has completed) */
-    if (coco->refresh_pending) {
-        coco->refresh_pending = false;
-
-        /* Use VDG mode latched from PIA1 PB */
-        uint8_t vdg_mode = coco->vdg_latched_mode;
+        if (!coco->unlimited_speed)
+            throttle_wait(&coco->throttle, COCO_FRAME_US);
 
 #ifdef EMU09_SDL
         if (coco->sdl_display) {
@@ -363,30 +387,18 @@ void coco_tick(coco_t *coco) {
             }
             mount_dropped_files(coco);
             sdl_display_get_joysticks(coco->sdl_display, coco->joy_axis, coco->joy_fire);
-            sdl_display_refresh(coco->sdl_display, coco->bus, &coco->sam,
-                                vdg_mode);
+            sdl_display_present(coco->sdl_display);
         } else
 #endif
         {
             keyboard_update(&coco->keyboard);
             if (coco->vdg_enabled) {
-                vdg_set_mode(&coco->vdg, vdg_mode);
+                vdg_set_mode(&coco->vdg, coco->vdg_latched_mode);
                 vdg_refresh(&coco->vdg, coco->bus, &coco->sam);
             }
         }
 
         keyboard_frame_tick(&coco->keyboard);
-    }
-
-    /* Phase 1: frame boundary */
-    if (coco->frame_done) {
-        coco->frame_done = false;
-
-        if (!coco->unlimited_speed)
-            throttle_wait(&coco->throttle, COCO_FRAME_US);
-
-        /* Defer display refresh to next tick (after IRQ handler runs) */
-        coco->refresh_pending = true;
     }
 }
 

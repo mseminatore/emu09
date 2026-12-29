@@ -43,6 +43,9 @@ typedef struct {
 
 vdg_mode_t vdg_decode_mode(uint8_t pia1b_output);
 
+/* Bytes of video memory shown on each scan line: 16 or 32 */
+int vdg_bytes_per_row(vdg_mode_t mode);
+
 void vdg_init(vdg_t *vdg);
 void vdg_set_mode(vdg_t *vdg, uint8_t pia1b_output);
 void vdg_refresh(vdg_t *vdg, bus_t *bus, sam_t *sam);

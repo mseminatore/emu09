@@ -48,7 +48,7 @@ static void sam_device_write(void *ctx, uint16_t addr, uint8_t val) {
 
 void sam_init(sam_t *sam, bus_t *bus, uint16_t base_addr) {
     sam->base_addr = base_addr;
-    sam->reg = 0;
+    sam_reset(sam);
     sam->bus = bus;
     bus_register_device(bus, base_addr, (uint16_t)(base_addr + (SAM_NUM_BITS * 2) - 1),
                         sam, sam_device_read, sam_device_write);
@@ -56,6 +56,23 @@ void sam_init(sam_t *sam, bus_t *bus, uint16_t base_addr) {
 
 void sam_reset(sam_t *sam) {
     sam->reg = 0;
+    sam_video_start(sam);
+}
+
+void sam_video_start(sam_t *sam) {
+    sam->video_addr = sam_get_video_base(sam);
+    sam->video_repeat = 0;
+}
+
+void sam_video_next_line(sam_t *sam, int bytes_per_row) {
+    /* Normally matches the VDG mode, but programs can mix them: Mega-Bug shows
+     * RG6 with doubled rows, and SG8/SG12/SG24 are text with shorter rows. */
+    static const uint8_t lines_per_row[8] = { 12, 3, 3, 2, 2, 1, 1, 1 };
+
+    if (++sam->video_repeat < lines_per_row[sam_get_video_mode(sam)])
+        return;
+    sam->video_repeat = 0;
+    sam->video_addr = (uint16_t)(sam->video_addr + bytes_per_row);
 }
 
 uint8_t sam_get_video_mode(sam_t *sam) {

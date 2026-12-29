@@ -24,6 +24,7 @@
 #define FDC_BYTES_PER_SECTOR   256
 #define FDC_MAX_TRACKS         80
 #define FDC_NUM_DRIVES         4
+#define FDC_TRACK_BYTES        6250  /* one revolution, double density */
 
 /* WD1793 status register bits */
 #define FDC_STAT_BUSY       0x01
@@ -58,6 +59,8 @@ typedef struct {
     FILE    *file;           /* NULL if the drive is empty */
     char     name[256];
     int      num_tracks;
+    int      head;           /* track the head is on; the track register can differ */
+    int      next_id;        /* sector whose ID passes the head next (0-17) */
     bool     write_protect;
 } fdc_drive_t;
 
@@ -72,10 +75,11 @@ typedef struct {
     /* DSKREG control latch */
     uint8_t  dskreg;
 
-    /* Sector transfer state */
-    uint8_t  sector_buf[FDC_BYTES_PER_SECTOR];
-    int      buf_pos;        /* current byte position in sector buffer */
-    int      buf_len;        /* bytes remaining to transfer */
+    /* Transfer state */
+    uint8_t  buf[FDC_TRACK_BYTES];
+    int      buf_pos;        /* current byte position in buffer */
+    int      buf_len;        /* length of the transfer, or 0 if none is active */
+    int      unread_steps;   /* CPU steps the current byte has waited to be read */
     bool     writing;        /* true if Write Sector in progress */
     bool     formatting;     /* true if Write Track in progress */
     int      format_count;   /* bytes remaining in Write Track */
