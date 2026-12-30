@@ -30,6 +30,7 @@ static void usage(const char *prog) {
     fprintf(stderr, "  -cartridge FILE Load cartridge ROM at $C000\n");
     fprintf(stderr, "  -disk FILE     Mount .DSK floppy image; repeat for drives 1-3\n");
     fprintf(stderr, "  -cas FILE      Mount .CAS cassette image\n");
+    fprintf(stderr, "  -printer FILE  Add printed text to FILE (implies -coco)\n");
     fprintf(stderr, "  -state FILE    Continue from a saved state; F5 saves to FILE (implies -coco)\n");
     fprintf(stderr, "  -monitor        Start in monitor (default: auto-run)\n");
     fprintf(stderr, "  -h              Show this help\n");
@@ -59,6 +60,7 @@ int main(int argc, char *argv[]) {
     const char *disk_images[FDC_NUM_DRIVES] = { NULL };
     int disk_count = 0;
     const char *cassette_image = NULL;
+    const char *printer_file = NULL;
     const char *state_file = NULL;
     const char *roms_dir = NULL;
     bool no_disk_rom = false;
@@ -102,6 +104,9 @@ int main(int argc, char *argv[]) {
             coco_mode = true;
         } else if (strcmp(argv[i], "-cas") == 0 && i + 1 < argc) {
             cassette_image = argv[++i];
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-printer") == 0 && i + 1 < argc) {
+            printer_file = argv[++i];
             coco_mode = true;
         } else if (strcmp(argv[i], "-state") == 0 && i + 1 < argc) {
             state_file = argv[++i];
@@ -192,6 +197,8 @@ int main(int argc, char *argv[]) {
             coco_mount_disk(&coco, i, disk_images[i]);
         if (cassette_image)
             coco_mount_cassette(&coco, cassette_image);
+        if (printer_file)
+            printer_open(&coco.printer, printer_file);
 
         monitor_init(&mon, &cpu, &bus);
         mon.coco = &coco;
@@ -248,6 +255,7 @@ int main(int argc, char *argv[]) {
     for (int i = 0; i < FDC_NUM_DRIVES; i++)
         fdc_unmount_disk(&coco.fdc, i);
     cassette_unmount(&coco.cassette);
+    printer_close(&coco.printer);
 
     return 0;
 }

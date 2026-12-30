@@ -84,13 +84,12 @@ static uint8_t pia_device_read(void *ctx, uint16_t addr) {
 
     case 2: /* Port B data or DDR */
         if (pia->crb & 0x04) {
-            /* MC6821: Port B reads the output register for ALL bits,
-             * regardless of data direction (unlike Port A which reads
-             * peripheral pins for input bits). */
+            /* Outputs read back as they were written, whatever is connected */
+            uint8_t peripheral = pia->read_port_b ? pia->read_port_b(pia->port_ctx) : 0xFF;
             /* Clear CB1/CB2 IRQ flags on data read */
             pia->crb &= 0x3F;
             pia_update_irq(pia);
-            return pia->orb;
+            return (peripheral & ~pia->ddrb) | (pia->orb & pia->ddrb);
         } else {
             return pia->ddrb;
         }

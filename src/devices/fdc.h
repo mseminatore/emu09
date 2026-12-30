@@ -123,6 +123,9 @@ typedef struct {
 void fdc_init(fdc_t *fdc, bus_t *bus);
 void fdc_reset(fdc_t *fdc);
 
+/* The control latch at $FF40 */
+void fdc_write_dskreg(fdc_t *fdc, uint8_t val);
+
 /* Mount/unmount a .DSK image file in drive 0-3 */
 bool fdc_mount_disk(fdc_t *fdc, int drive, const char *filename);
 void fdc_unmount_disk(fdc_t *fdc, int drive);

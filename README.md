@@ -8,6 +8,7 @@ This project provides a Motorola 6809 CPU emulator written in C. It includes an 
 
 - **Full 6809 instruction set** — all addressing modes, ALU ops, branches, stack ops, MUL, DAA, SEX, EXG, TFR, LEA, page 2/3 prefixed opcodes, and cycle counting
 - **Hitachi 6309 option** — `-6309` adds its extra registers and instructions, native mode, and the trap for illegal instructions and division by zero
+- **Printer** — print to a text file from BASIC, OS-9 or any other program
 - **Save states** — save the whole machine to a file and carry on later (F5 and F8)
 - **Interactive debug monitor** — single-step, breakpoints, register/memory inspection, disassembly
 - **File loaders** — Intel HEX (`.hex`, `.ihx`) and CoCo DECB binary (`.bin`) with auto-detection
@@ -81,6 +82,7 @@ emu09 [options] [file]
 | `-disk FILE`        | Mount a `.DSK` floppy disk image (implies `-coco`). Repeat for drives 1-3 |
 | `-cas FILE`         | Mount a `.CAS` cassette image, creating it if needed (implies `-coco`) |
 | `-6309`             | Use a Hitachi 6309 CPU instead of the 6809      |
+| `-printer FILE`     | Add printed text to the end of `FILE` (implies `-coco`) |
 | `-state FILE`       | Continue from a saved state; **F5** saves to `FILE` (implies `-coco`) |
 | `-monitor`          | Start in debug monitor (default: auto-run)      |
 | `-h`                | Show help                                      |
@@ -188,6 +190,7 @@ Available only in CoCo mode (`-coco`):
 | `eject [n]` | Remove the disk from drive `n` (default 0) |
 | `cas [file]` | Mount a `.CAS` image, or remove it if no file is given |
 | `rewind` | Rewind the cassette tape            |
+| `printer [file]` | Print to a file, or stop if no file is given |
 | `save [file]` | Save the state of the machine |
 | `restore [file]` | Go back to a saved state |
 
@@ -195,6 +198,20 @@ To change disks while a program is running, press **Ctrl+C** in the terminal,
 type `disk 0 other.dsk`, then `g` to carry on. With SDL2 you can instead drop
 `.dsk` or `.cas` files on the window. A dropped disk goes in drive 0; several
 dropped together fill drives 0-3.
+
+### Printing
+
+```bash
+emu09 -printer listing.txt
+```
+
+`LLIST` and `PRINT#-2` in BASIC, `/p` in OS-9, and other programs that use the
+serial port then print to this file. New text is added at the end. A carriage
+return becomes a new line; other printer codes are kept as they are.
+
+Printing takes as long as on a real CoCo: 60 characters per second at BASIC's 600
+baud. `POKE 150,1` changes that to 9600 baud. The emulator finds the rate by itself.
+Without `-printer`, printed text is lost.
 
 ### Save States
 
@@ -294,7 +311,7 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 - **Window size** (SDL2 only) — Drag the window to any size, or press **F4** for full screen and again to leave it. The picture keeps its shape.
 - **Joysticks** (SDL2 only) — A game controller (left stick or D-pad; A, B, X or Y is fire) is the right joystick, which most single-player games read, and the mouse position over the window is the left one, with the left mouse button as fire. The controller can be plugged in at any time; only the first one is used. Without a controller, the mouse is the right joystick and the keyboard is the left one: use the numeric keypad (8/4/6/2 and diagonals, 0 or 5 is fire), or press F1 to switch the arrow keys and Alt (Option) between typing and moving the joystick. **F2** swaps the two joysticks. Connecting or disconnecting the controller goes back to the normal arrangement. Uses the CoCo's DAC+comparator successive approximation scheme with PIA0 CA2/CB2 axis multiplexer.
 - **Sound** — 6-bit DAC (PIA1 Port A) and single-bit sound (PIA1 PB1) at 44.1kHz sample rate with SDL2 audio output. As on real hardware, the DAC is only heard while sound is enabled (PIA1 CB2) and the selector is on the DAC.
-- **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. Program Paks start automatically through the CART interrupt (PIA1 CB1 → FIRQ), as on real hardware. Disk BASIC is started by Extended BASIC, which looks for its `DK` signature. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges).
+- **Cartridge ROM** — Load ROM packs at `$C000` via `-cartridge` flag. Program Paks start automatically through the CART interrupt (PIA1 CB1 → FIRQ), as on real hardware. Disk BASIC is started by Extended BASIC, which looks for its `DK` signature. Standard 8K and 16K ROM packs are supported (e.g. EDTASM+, game cartridges), and larger ones up to 512K that choose the 16K at `$C000` by writing its number to `$FF40`. The disk controller uses the same address, so it is not available with those.
 - **WD1793 Floppy Disk Controller** — Emulates the CoCo disk controller at `$FF40-$FF4B`. Supports Restore, Seek, Step, Read Sector and Write Sector (single or multiple), Read Address, Read Track, Write Track (format), and Force Interrupt commands. Read Track recreates the gaps, sector IDs and CRCs that the image does not store. DRQ halts the CPU for data transfer (matching Disk BASIC's I/O model). INTRQ triggers NMI on command completion. Backed by `.DSK` files in JVC format: 256-byte sectors, up to 80 tracks of 18 sectors, one or two sides, with or without a JVC header. Without a header an image is taken as single-sided, unless it is too large for that or is an OS-9 disk that says otherwise. Use with Disk Extended BASIC ROM as a cartridge. Create/manage `.DSK` files with [dsktools](https://github.com/mseminatore/dsktools).
 - **ROM Mirroring** — `$C000-$FEFF` mirrors `$8000-$BEFF`; `$FFE0-$FFFF` mirrors `$BFE0-$BFFF` (interrupt vectors from ROM). Cartridge ROM overrides the mirror at `$C000`.
 - **CPU Interrupts** — PIA0 generates IRQ (vsync at 60Hz, and horizontal sync on every line when a program enables it); PIA1 generates FIRQ. CWAI and SYNC are fully supported with proper register save behavior.

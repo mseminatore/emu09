@@ -305,7 +305,7 @@ Cartridge ROM packs are mapped at `$C000`, overriding the normal ROM mirror for 
 - **Program Paks** tie the cartridge port's CART line to a running clock. Its edges reach PIA1 CB1, which raises FIRQ; BASIC's FIRQ handler then jumps to `$C000`.
 - **Disk BASIC** does not use the interrupt. Extended BASIC looks for the signature `DK` at `$C000` during startup and jumps to `$C002`.
 
-8K (`$C000-$DFFF`) and 16K cartridges are supported. The CPU only sees `$C000-$FEFF` of a 16K image, and the interrupt vectors at `$FFE0-$FFFF` must still come from BASIC ROM.
+8K (`$C000-$DFFF`) and 16K cartridges are supported. The CPU only sees `$C000-$FEFF` of a 16K image, and the interrupt vectors at `$FFE0-$FFFF` must still come from BASIC ROM. Larger cartridges show 16K at a time, chosen by writing its number to `$FF40`.
 
 ---
 

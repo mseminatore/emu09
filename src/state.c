@@ -5,7 +5,7 @@
 
 #define STATE_MAGIC     "EMU09 STATE\n"
 #define STATE_MAGIC_LEN 12
-#define STATE_VERSION   1
+#define STATE_VERSION   2       /* 2: cartridge bank */
 
 #define PATH_LEN        1024
 #define MAX_STATE_SIZE  (16l << 20)
@@ -22,6 +22,7 @@ typedef struct {
     uint8_t *data;
     size_t   size;      /* bytes in the file, or allocated when saving */
     size_t   pos;
+    uint32_t version;
     bool     saving;
     bool     ok;
 } stream_t;
@@ -325,7 +326,11 @@ static void io_machine(stream_t *s, coco_t *coco, cpu_t *cpu, bus_t *bus) {
     io_u8(s, &coco->sound_dac);
 
     io_bytes(s, coco->sys_rom, sizeof(coco->sys_rom));
-    io_buffer(s, &coco->cart_rom, &coco->cart_rom_size, 0x4000);
+    io_buffer(s, &coco->cart_rom, &coco->cart_rom_size, COCO_CART_MAX_SIZE);
+    if (s->version >= 2)
+        io_u8(s, &coco->cart_bank);
+    else
+        coco->cart_bank = 0;
     io_bool(s, &coco->cart_present);
     io_bool(s, &coco->cart_autostart);
 
@@ -378,11 +383,10 @@ bool state_save(coco_t *coco, const char *filename) {
         return false;
     }
 
-    stream_t s = { .saving = true, .ok = true };
+    stream_t s = { .version = STATE_VERSION, .saving = true, .ok = true };
     char magic[] = STATE_MAGIC;
     io_bytes(&s, magic, STATE_MAGIC_LEN);
-    uint32_t version = STATE_VERSION;
-    io_u32(&s, &version);
+    io_u32(&s, &s.version);
     io_machine(&s, coco, coco->cpu, coco->bus);
 
     media_t media;
@@ -436,16 +440,16 @@ static bool read_file(const char *filename, stream_t *s) {
         return false;
     }
 
-    uint32_t version = 0, checksum = 0;
+    uint32_t checksum = 0;
     s->ok = true;
     s->size = (size_t)size;
     s->pos = s->size - CHECKSUM_LEN;
     io_u32(s, &checksum);
     s->pos = STATE_MAGIC_LEN;
-    io_u32(s, &version);
+    io_u32(s, &s->version);
     s->size -= CHECKSUM_LEN;
-    if (version != STATE_VERSION) {
-        fprintf(stderr, "Error: '%s' was saved by a different version of EMU09\n", filename);
+    if (s->version < 1 || s->version > STATE_VERSION) {
+        fprintf(stderr, "Error: '%s' was saved by a newer version of EMU09\n", filename);
         return false;
     }
     if (checksum != crc32_update(0xFFFFFFFFu, s->data, s->size)) {

@@ -12,7 +12,7 @@
  * and would damage it.
  *
  * Numbers are big-endian with fixed sizes, so files work on any host. Whenever the
- * contents change, so must STATE_VERSION (state.c).
+ * contents change, so must STATE_VERSION (state.c); older versions still load.
  */
 
 #define STATE_DEFAULT_FILE "emu09.state"

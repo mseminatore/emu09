@@ -18,9 +18,11 @@ static uint8_t upper_read(void *ctx, uint16_t addr) {
         if (sam_get_all_ram(&coco->sam))
             return coco->bus->ram[addr];
         /* Cartridge ROM overrides the mirror at $C000-$FEFF */
-        if (coco->cart_present && addr >= 0xC000 &&
-            (size_t)(addr - 0xC000) < coco->cart_rom_size)
-            return coco->cart_rom[addr - 0xC000];
+        if (coco->cart_present && addr >= 0xC000) {
+            size_t offset = (size_t)coco->cart_bank * COCO_CART_BANK_SIZE + (addr - 0xC000);
+            if (offset < coco->cart_rom_size)
+                return coco->cart_rom[offset];
+        }
     }
     /* $8000-$BFFF, mirrored at $C000-$FFFF */
     return coco->sys_rom[addr & 0x3FFF];
@@ -31,6 +33,26 @@ static void upper_write(void *ctx, uint16_t addr, uint8_t val) {
     if (addr < 0xFF00 && sam_get_all_ram(&coco->sam))
         coco->bus->ram[addr] = val;
     /* Otherwise writes are ignored (ROM) */
+}
+
+/* ---- $FF40: belongs to whatever is in the cartridge slot ---- */
+
+static uint8_t slot_read(void *ctx, uint16_t addr) {
+    (void)addr;
+    return ((coco_t *)ctx)->fdc.dskreg;
+}
+
+/* Cartridges over 16K choose the part to show at $C000 here. Otherwise it is the
+ * disk controller's latch. */
+static void slot_write(void *ctx, uint16_t addr, uint8_t val) {
+    coco_t *coco = (coco_t *)ctx;
+    (void)addr;
+    if (coco->cart_present && coco->cart_rom_size > COCO_CART_BANK_SIZE) {
+        size_t banks = (coco->cart_rom_size + COCO_CART_BANK_SIZE - 1) / COCO_CART_BANK_SIZE;
+        coco->cart_bank = (uint8_t)(val % banks);
+    } else {
+        fdc_write_dskreg(&coco->fdc, val);
+    }
 }
 
 /* ---- PIA0 port callbacks (keyboard) ---- */
@@ -84,7 +106,8 @@ static uint8_t pia1_read_port_a(void *ctx) {
 
 static uint8_t pia1_read_port_b(void *ctx) {
     (void)ctx;
-    return 0xFF;
+    /* PB0: printer busy. Never, so that programs don't hang without a printer. */
+    return 0x00;
 }
 
 /* Work out the level on the sound line after a change to anything that feeds it */
@@ -104,7 +127,8 @@ static void update_sound(coco_t *coco) {
 
 static void pia1_write_port_a(void *ctx, uint8_t data, uint8_t ddr) {
     coco_t *coco = (coco_t *)ctx;
-    (void)ddr;
+    /* PA1: serial output, for the printer */
+    printer_set_line(&coco->printer, (data & 0x02) || !(ddr & 0x02), coco->cpu->cycles);
     /* PA7-2: DAC, for sound and cassette output */
     cassette_write_signal(&coco->cassette, data >> 2, coco->cpu->cycles);
     update_sound(coco);
@@ -214,6 +238,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->cart_rom_size = 0;
     coco->cart_present = false;
     coco->cart_autostart = false;
+    coco->cart_bank = 0;
 
     /* CoCo 1/2: 32K RAM with address folding below $8000 */
     bus->ram_size = 0x8000;  /* 32K */
@@ -249,11 +274,14 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
 
     /* Floppy disk controller (WD1793 + DSKREG at $FF40-$FF4F)
        Must be registered BEFORE the ROM mirror so FDC gets priority */
+    bus_register_device(bus, 0xFF40, 0xFF40, coco, slot_read, slot_write);
     fdc_init(&coco->fdc, bus);
     fdc_set_callbacks(&coco->fdc, coco, fdc_intrq_handler, fdc_drq_handler);
 
     /* Cassette (.CAS file) */
     cassette_init(&coco->cassette);
+
+    printer_init(&coco->printer);
 
     /* ROM/RAM in the upper 32K and the vectors. Registered after the I/O
        devices so they match first */
@@ -278,6 +306,7 @@ void coco_reset(coco_t *coco) {
     keyboard_init(&coco->keyboard);
     fdc_reset(&coco->fdc);
     cassette_set_motor(&coco->cassette, false);
+    coco->cart_bank = 0;
     coco->vdg_latched_mode = 0;
     coco->joy_mux = 0;
     coco->last_line = coco->half_cycles;
@@ -299,6 +328,8 @@ void coco_state_changed(coco_t *coco) {
     vdg_init(&coco->vdg);
     sound_skip(coco->sound, coco->half_cycles / 2);
     update_sound(coco);
+    printer_resync(&coco->printer, (coco->pia1.ora & 0x02) || !(coco->pia1.ddra & 0x02),
+                   coco->cpu->cycles);
 }
 
 /* Fetch and draw the current scan line, using the video mode set at this moment */
@@ -482,6 +513,7 @@ void coco_tick(coco_t *coco) {
     /* Once per frame, just after its last line was drawn */
     if (coco->frame_done) {
         coco->frame_done = false;
+        printer_tick(&coco->printer, coco->cpu->cycles);
 
         if (!coco->unlimited_speed && !fast)
             throttle_wait(&coco->throttle, COCO_FRAME_US);
@@ -571,11 +603,11 @@ bool coco_load_cartridge(coco_t *coco, const char *filename) {
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
 
-    /* Up to 16K. The CPU sees $C000-$FEFF; the last 256 bytes of a 16K image
-     * are hidden behind the I/O page. */
-    if (size <= 0 || size > 0x4000) {
-        fprintf(stderr, "Error: cartridge '%s' invalid size (%ld bytes, max 16384)\n",
-                filename, size);
+    /* The CPU sees $C000-$FEFF; the last 256 bytes of each 16K are hidden behind
+     * the I/O page. */
+    if (size <= 0 || size > COCO_CART_MAX_SIZE) {
+        fprintf(stderr, "Error: cartridge '%s' invalid size (%ld bytes, max %d)\n",
+                filename, size, COCO_CART_MAX_SIZE);
         fclose(f);
         return false;
     }
@@ -598,6 +630,7 @@ bool coco_load_cartridge(coco_t *coco, const char *filename) {
 
     coco->cart_rom_size = (size_t)size;
     coco->cart_present = true;
+    coco->cart_bank = 0;
     /* Extended BASIC itself starts ROMs marked "DK" (Disk BASIC). Everything
      * else is a Program Pak, which starts through the CART interrupt. */
     coco->cart_autostart = !(size >= 2 && coco->cart_rom[0] == 'D' &&

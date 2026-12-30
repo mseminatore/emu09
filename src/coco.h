@@ -10,6 +10,7 @@
 #include "devices/keyboard.h"
 #include "devices/fdc.h"
 #include "devices/cassette.h"
+#include "devices/printer.h"
 #include "devices/sound.h"
 
 #ifdef EMU09_SDL
@@ -27,6 +28,9 @@
 #define COCO_CYCLES_TO_PICTURE 16
 #define COCO_CYCLES_PER_FRAME  (COCO_CYCLES_PER_LINE * COCO_LINES_PER_FRAME)
 #define COCO_FRAME_US          ((unsigned)(COCO_CYCLES_PER_FRAME * 1000000ull / COCO_CPU_FREQ))
+
+#define COCO_CART_BANK_SIZE    0x4000
+#define COCO_CART_MAX_SIZE     0x80000 /* 512K */
 
 typedef struct {
     pia_t      pia0;       /* $FF00-$FF03: keyboard, joystick */
@@ -65,6 +69,7 @@ typedef struct {
     /* Cartridge ROM */
     uint8_t   *cart_rom;           /* cartridge ROM data (NULL if none) */
     size_t     cart_rom_size;      /* cartridge ROM size in bytes */
+    uint8_t    cart_bank;          /* 16K bank at $C000, for larger cartridges */
     bool       cart_present;       /* cartridge inserted */
     bool       cart_autostart;     /* cartridge drives the CART interrupt line */
 
@@ -73,6 +78,8 @@ typedef struct {
 
     /* Cassette (.CAS file, through ROM traps or the tape signal) */
     cassette_t cassette;
+
+    printer_t  printer;            /* serial port output to a file */
 
     sound_t   *sound;              /* audio output; NULL without SDL */
     uint8_t    sound_dac;          /* DAC level on the sound line (0-63) */

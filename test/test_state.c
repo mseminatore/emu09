@@ -145,8 +145,10 @@ static void test_contents(void) {
     SUITE("Contents of a saved state");
     setup();
     coco.sys_rom[0x2000] = 0x12;
-    write_bytes("test_cart.ccc", 0x2000, 0x34);
+    write_bytes("test_cart.ccc", 0x9000, 0x34);
+    patch_file("test_cart.ccc", 0x8005, 0x35);
     coco_load_cartridge(&coco, "test_cart.ccc");
+    bus_write8(&bus, 0xFF40, 2);
     remove("test_cart.ccc");
     uint8_t low_rom[2] = { 0x56, 0x78 };
     bus_load_rom(&bus, 0x7000, low_rom, 2);
@@ -166,7 +168,8 @@ static void test_contents(void) {
     state_load(&coco, STATE_FILE);
     TESTEX("System ROM", bus_read8(&bus, 0xA000) == 0x12);
     TESTEX("Cartridge", coco.cart_present && coco.cart_autostart &&
-           coco.cart_rom_size == 0x2000 && bus_read8(&bus, 0xDFFF) == 0x34);
+           coco.cart_rom_size == 0x9000 && bus_read8(&bus, 0xCFFF) == 0x34 &&
+           bus_read8(&bus, 0xC005) == 0x35);
     TESTEX("ROM below $8000", bus_is_rom(&bus, 0x7001) && bus.ram[0x7001] == 0x78 &&
            !bus_is_rom(&bus, 0x7002));
     TESTEX("Memory page", bus.ram_page == 0x8000 && bus_read8(&bus, 0x1000) == 0x9A);

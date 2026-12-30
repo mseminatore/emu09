@@ -328,12 +328,46 @@ void test_coco_main(void) {
     TESTEX("Cartridge is visible at $FEFF", bus_read8(&bus, 0xFEFF) == 0xEE);
     TESTEX("Reset vector still comes from BASIC", bus_read16(&bus, 0xFFFE) == 0xA027);
     TESTEX("Program Pak raises FIRQ", cart_raises_firq());
-    TESTEX("Oversized cartridge is rejected", !insert_cart(16385, 0, 0));
+    TESTEX("Oversized cartridge is rejected", !insert_cart(COCO_CART_MAX_SIZE + 1, 0, 0));
     teardown();
 
     setup();
     insert_cart(8192, 'D', 'K');
     TESTEX("Disk BASIC does not raise FIRQ", !cart_raises_firq());
+    teardown();
+
+    SUITE("Cartridge over 16K");
+    setup();
+    {
+        FILE *f = fopen("test_cart.ccc", "wb");
+        for (int i = 0; f && i < 0xC000; i++)
+            fputc(0xA0 + i / 0x4000, f); /* three banks */
+        if (f) fclose(f);
+        TESTEX("48K cartridge loads", coco_load_cartridge(&coco, "test_cart.ccc"));
+        remove("test_cart.ccc");
+    }
+    TESTEX("It starts with the first 16K", bus_read8(&bus, 0xC000) == 0xA0 && cart_raises_firq());
+    bus_write8(&bus, 0xFF40, 2);
+    TESTEX("$FF40 selects another", bus_read8(&bus, 0xC000) == 0xA2 &&
+           bus_read8(&bus, 0xFEFF) == 0xA2);
+    bus_write8(&bus, 0xFF40, 4);
+    TESTEX("Numbers wrap around", bus_read8(&bus, 0xC000) == 0xA1);
+    TESTEX("and don't reach the disk controller", coco.fdc.dskreg == 0);
+    coco_reset(&coco);
+    TESTEX("Reset goes back to the first", bus_read8(&bus, 0xC000) == 0xA0);
+    insert_cart(0x4000, 'D', 'K');
+    bus_write8(&bus, 0xFF40, 2);
+    TESTEX("A 16K cartridge has no banks", bus_read8(&bus, 0xC002) == 0xEE &&
+           coco.fdc.dskreg == 2 && bus_read8(&bus, 0xFF40) == 2);
+    teardown();
+
+    SUITE("Serial port status");
+    setup();
+    bus_write8(&bus, 0xFF22, 0xF8);         /* directions, as BASIC sets them */
+    bus_write8(&bus, 0xFF23, 0x04);
+    bus_write8(&bus, 0xFF22, 0xFF);
+    TESTEX("The printer is never busy", (bus_read8(&bus, 0xFF22) & 1) == 0);
+    TESTEX("Outputs read back", (bus_read8(&bus, 0xFF22) & 0xF8) == 0xF8);
     teardown();
 
     SUITE("64K all-RAM mode");

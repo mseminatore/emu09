@@ -26,6 +26,7 @@ set(EMU09_CORE_SOURCES
     src/devices/fdc.c
     src/devices/cassette.c
     src/devices/sound.c
+    src/devices/printer.c
 )
 
 if(SDL2_FOUND)
@@ -75,6 +76,7 @@ add_executable(emu09_tests
     test/test_sound.c
     test/test_coco.c
     test/test_state.c
+    test/test_printer.c
     test/test_keyboard.c
     test/test_throttle.c
     test/test_fdc.c

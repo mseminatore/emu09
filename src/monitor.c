@@ -435,6 +435,7 @@ static void cmd_help(monitor_t *mon) {
         printf("  eject [n]       Remove the disk from drive n (default 0)\n");
         printf("  cas [file]      Mount a cassette image, or remove it if no file\n");
         printf("  rewind          Rewind the cassette tape\n");
+        printf("  printer [file]  Print to a file, or stop if no file\n");
         printf("  save [file]     Save the state of the machine (default: %s)\n",
                ((coco_t *)mon->coco)->state_file);
         printf("  restore [file]  Go back to a saved state\n");
@@ -547,6 +548,23 @@ static void cmd_rewind(monitor_t *mon) {
     printf("Cassette rewound\n");
 }
 
+static void cmd_printer(monitor_t *mon, const char *args) {
+    coco_t *c = (coco_t *)mon->coco;
+    if (!c) {
+        printf("Not in CoCo mode\n");
+        return;
+    }
+    if (!*args) {
+        printer_close(&c->printer);
+        printf("No printer\n");
+        return;
+    }
+    char filename[256];
+    copy_filename(filename, sizeof(filename), args);
+    if (printer_open(&c->printer, filename))
+        printer_resync(&c->printer, true, mon->cpu->cycles);
+}
+
 static void cmd_state(monitor_t *mon, const char *args, bool save) {
     coco_t *c = (coco_t *)mon->coco;
     if (!c) {
@@ -634,6 +652,7 @@ void monitor_run(monitor_t *mon) {
         if (is_command(cmd, "disk"))  { cmd_disk(mon, args); continue; }
         if (is_command(cmd, "eject")) { cmd_eject(mon, args); continue; }
         if (is_command(cmd, "cas"))   { cmd_cassette(mon, args); continue; }
+        if (is_command(cmd, "printer")) { cmd_printer(mon, args); continue; }
         if (is_command(cmd, "save"))    { cmd_state(mon, args, true); continue; }
         if (is_command(cmd, "restore")) { cmd_state(mon, args, false); continue; }
 

@@ -406,8 +406,7 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
 
     switch (addr & 0x0F) {
     case 0x00: /* $FF40 — DSKREG control latch */
-        fdc->dskreg = val;
-        fdc_drive_changed(fdc);
+        fdc_write_dskreg(fdc, val);
         break;
 
     case 0x08: /* $FF48 — Command register */
@@ -490,6 +489,11 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
 }
 
 /* ---- Public API ---- */
+
+void fdc_write_dskreg(fdc_t *fdc, uint8_t val) {
+    fdc->dskreg = val;
+    fdc_drive_changed(fdc);
+}
 
 void fdc_init(fdc_t *fdc, bus_t *bus) {
     memset(fdc, 0, sizeof(*fdc));

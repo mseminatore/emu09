@@ -47,7 +47,7 @@ emu09 -monitor                                        # start in the debug monit
 emu09 -6309 -disk nitros9.dsk                         # Hitachi 6309 CPU instead of the 6809
 ```
 
-`-basic`, `-extbasic`, `-cartridge`, `-disk`, `-cas`, `-roms`, `-nodisk`, and `-state` all imply `-coco` mode. Without `-basic`, `romfind.c` finds the system ROMs by conventional name and checks their contents. ROMs are not checked into the repo (`.gitignore`d) — see README for where to source `bas11.rom`/`extbas10.rom`. `.DSK` images are created/managed with the companion [dsktools](https://github.com/mseminatore/dsktools) project.
+`-basic`, `-extbasic`, `-cartridge`, `-disk`, `-cas`, `-roms`, `-nodisk`, `-printer`, and `-state` all imply `-coco` mode. Without `-basic`, `romfind.c` finds the system ROMs by conventional name and checks their contents. ROMs are not checked into the repo (`.gitignore`d) — see README for where to source `bas11.rom`/`extbas10.rom`. `.DSK` images are created/managed with the companion [dsktools](https://github.com/mseminatore/dsktools) project.
 
 Once running, type `h` at the `emu09>` monitor prompt for the command list (`s` step, `g` go, `b`/`bc`/`bl` breakpoints, `d` disassemble, `m` memory, `r` registers; `w` write; CoCo mode adds `v`/`sam`/`pia`/`disk`/`eject`/`cas`/`rewind`). Ctrl+C during execution breaks back into the monitor.
 
@@ -74,12 +74,13 @@ src/
     ├── sound.h/.c       SDL2 audio output (44.1kHz); stubs without EMU09_SDL. Sources are mixed in `update_sound()` (`coco.c`)
     ├── keyboard.h/.c    CoCo 8x7 keyboard matrix
     ├── cassette.h/.c    .CAS tape image: whole blocks for the ROM traps, or as a tape signal
+    ├── printer.h/.c     Serial port output to a file; works out characters and baud rate from the signal
     └── fdc.h/.c         WD1793 floppy disk controller + DSKREG latch, JVC-format .DSK backing store (`read_layout()` works out sides, tracks and header)
 
 test/
 ├── testy/            Vendored test framework (github.com/mseminatore/testy)
 ├── test_all.c        Registers every test module — add new modules here
-└── test_<x>.c        Per-module tests (cpu, 6309, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard, throttle, disasm, sound, state)
+└── test_<x>.c        Per-module tests (cpu, 6309, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard, throttle, disasm, sound, state, printer)
 ```
 
 Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected. In CoCo mode the ROM at `$8000-$BFFF` lives in `coco_t.sys_rom`, apart from the RAM under it, so SAM all-RAM mode works; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
@@ -89,6 +90,8 @@ The CPU core (`cpu.c`) is machine-agnostic and only depends on the bus interface
 The 6309 (`-6309`) shares the 6809 code: `execute_6309()` handles the opcodes that differ and passes the rest to `execute_6809()`. `cpu_init()` clears `is_6309`, so set it afterwards. TFM copies one byte per `cpu_step()` and leaves PC on the instruction (`cpu->repeating`), so interrupts can come in between. Where documents disagree, flags and timing follow measurements on real chips; the comments in `cpu.c` say which.
 
 Save states (`state.c`): `io_machine()` lists every saved field once, for both saving and loading. A new field in the machine's state must be added there, with a range check if it is an index or a count, and `STATE_VERSION` raised. Loading fills in a copy and only then replaces the machine.
+
+`$FF40` belongs to whatever is in the cartridge slot (`slot_write`, `coco.c`): the bank number of a cartridge over 16K, otherwise the disk controller's DSKREG.
 
 The FDC transfers data as soon as a command is given, with no rotation delay. A program may still change the drive or side in DSKREG before it takes the first byte (`fdc_drive_changed`, `fdc.c`); NitrOS-9's boot loader does.
 
