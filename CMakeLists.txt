@@ -17,6 +17,7 @@ set(EMU09_CORE_SOURCES
     src/throttle.c
     src/disasm.c
     src/coco.c
+    src/state.c
     src/devices/uart.c
     src/devices/pia.c
     src/devices/sam.c
@@ -73,6 +74,7 @@ add_executable(emu09_tests
     test/test_6309.c
     test/test_sound.c
     test/test_coco.c
+    test/test_state.c
     test/test_keyboard.c
     test/test_throttle.c
     test/test_fdc.c

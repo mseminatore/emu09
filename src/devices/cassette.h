@@ -12,6 +12,7 @@
  */
 typedef struct {
     FILE *fp;
+    char  name[256];
     long  read_pos;    /* offset of the next block to read */
     bool  read_only;
     bool  motor;

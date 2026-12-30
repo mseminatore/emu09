@@ -49,9 +49,18 @@ char *sdl_display_take_drop(sdl_display_t *disp);
 /* Take the text to paste (Ctrl+V or Cmd+V), or NULL. Free it with SDL_free. */
 char *sdl_display_take_paste(sdl_display_t *disp);
 
-/* Take the reset asked for with F10, or Shift+F10 for a power cycle */
-typedef enum { SDL_DISPLAY_NO_RESET, SDL_DISPLAY_RESET, SDL_DISPLAY_POWER_CYCLE } sdl_display_reset_t;
-sdl_display_reset_t sdl_display_take_reset(sdl_display_t *disp);
+/* Take what was last asked for with a function key */
+typedef enum {
+    SDL_DISPLAY_NO_COMMAND,
+    SDL_DISPLAY_RESET,        /* F10 */
+    SDL_DISPLAY_POWER_CYCLE,  /* Shift+F10 */
+    SDL_DISPLAY_SAVE_STATE,   /* F5 */
+    SDL_DISPLAY_LOAD_STATE    /* F8 */
+} sdl_display_command_t;
+sdl_display_command_t sdl_display_take_command(sdl_display_t *disp);
+
+/* Show a short message in the title bar for a few seconds. The text must stay valid. */
+void sdl_display_show_message(sdl_display_t *disp, const char *message);
 
 #endif /* EMU09_SDL */
 #endif /* SDL_DISPLAY_H */

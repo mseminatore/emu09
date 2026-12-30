@@ -8,6 +8,7 @@ This project provides a Motorola 6809 CPU emulator written in C. It includes an 
 
 - **Full 6809 instruction set** — all addressing modes, ALU ops, branches, stack ops, MUL, DAA, SEX, EXG, TFR, LEA, page 2/3 prefixed opcodes, and cycle counting
 - **Hitachi 6309 option** — `-6309` adds its extra registers and instructions, native mode, and the trap for illegal instructions and division by zero
+- **Save states** — save the whole machine to a file and carry on later (F5 and F8)
 - **Interactive debug monitor** — single-step, breakpoints, register/memory inspection, disassembly
 - **File loaders** — Intel HEX (`.hex`, `.ihx`) and CoCo DECB binary (`.bin`) with auto-detection
 - **CoCo 1/2 hardware emulation** — PIA (MC6821 ×2), SAM (MC6883), VDG (MC6847), keyboard matrix
@@ -80,6 +81,7 @@ emu09 [options] [file]
 | `-disk FILE`        | Mount a `.DSK` floppy disk image (implies `-coco`). Repeat for drives 1-3 |
 | `-cas FILE`         | Mount a `.CAS` cassette image, creating it if needed (implies `-coco`) |
 | `-6309`             | Use a Hitachi 6309 CPU instead of the 6809      |
+| `-state FILE`       | Continue from a saved state; **F5** saves to `FILE` (implies `-coco`) |
 | `-monitor`          | Start in debug monitor (default: auto-run)      |
 | `-h`                | Show help                                      |
 
@@ -186,11 +188,36 @@ Available only in CoCo mode (`-coco`):
 | `eject [n]` | Remove the disk from drive `n` (default 0) |
 | `cas [file]` | Mount a `.CAS` image, or remove it if no file is given |
 | `rewind` | Rewind the cassette tape            |
+| `save [file]` | Save the state of the machine |
+| `restore [file]` | Go back to a saved state |
 
 To change disks while a program is running, press **Ctrl+C** in the terminal,
 type `disk 0 other.dsk`, then `g` to carry on. With SDL2 you can instead drop
 `.dsk` or `.cas` files on the window. A dropped disk goes in drive 0; several
 dropped together fill drives 0-3.
+
+### Save States
+
+**F5** in the SDL2 window saves everything in the machine, and **F8** goes back to
+it. The title bar shows whether it worked. Without SDL2, use `save` and `restore`
+in the monitor. The file is `emu09.state` in the current directory, unless you
+name another:
+
+```bash
+emu09 -state daggorath.state -cartridge daggorath.ccc
+```
+
+The first time, this starts the cartridge as usual, and F5 creates the file. From
+then on the same command continues where you saved; `emu09 -state daggorath.state`
+is enough, because the ROMs, the cartridge and the CPU type are in the file. (It
+therefore holds copies of the ROMs, so think before sharing one.)
+
+Disks and tapes are not in the file. They are mounted again from where they were,
+or from the directory of the state file. If a disk has changed since the state was
+saved, it is mounted read-only: the program may still remember the old directory
+and would damage the disk. Mount it again (`disk 0 file.dsk`, or drop it on the
+window) to write to it anyway. Give `-disk` or `-cas` along with `-state` to use
+other files. Any text still being pasted is dropped.
 
 ### Register Names
 

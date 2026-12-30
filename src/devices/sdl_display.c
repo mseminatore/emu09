@@ -207,6 +207,7 @@ typedef enum { ARTIFACTS_BLUE_RED, ARTIFACTS_RED_BLUE, ARTIFACTS_OFF, ARTIFACTS_
 #define PAD_DEAD_ZONE 4000  /* of 32767; hides stick wobble around the center */
 
 #define WINDOW_TITLE "EMU09 — CoCo Display"
+#define MESSAGE_MS   3000
 
 struct sdl_display {
     SDL_Window   *window;
@@ -223,7 +224,9 @@ struct sdl_display {
     char         *drops[MAX_DROPS];  /* files dropped on the window, oldest first */
     int           drop_count;
     char         *paste;             /* clipboard text to paste, or NULL */
-    sdl_display_reset_t reset;
+    sdl_display_command_t command;
+    const char   *message;           /* in the title bar, or NULL */
+    uint32_t      message_time;      /* SDL_GetTicks when it appeared */
     uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
 };
 
@@ -564,12 +567,19 @@ static void update_title(sdl_display_t *disp) {
     static const char *artifacts[ARTIFACTS_COUNT] = {
         "", " | TV colors swapped (F3)", " | TV colors off (F3)"
     };
-    char title[160];
-    snprintf(title, sizeof(title), "%s%s%s%s", WINDOW_TITLE,
+    char title[200];
+    snprintf(title, sizeof(title), "%s%s%s%s%s%s", WINDOW_TITLE,
+             disp->message ? " | " : "", disp->message ? disp->message : "",
              disp->arrows_are_joystick ? " | arrows + Alt = joystick (F1)" : "",
              swapped ? " | joysticks swapped (F2)" : "",
              artifacts[disp->artifacts]);
     SDL_SetWindowTitle(disp->window, title);
+}
+
+void sdl_display_show_message(sdl_display_t *disp, const char *message) {
+    disp->message = message;
+    disp->message_time = SDL_GetTicks();
+    update_title(disp);
 }
 
 /* Use the first available controller if there isn't one in use. Most games for
@@ -621,6 +631,10 @@ static void toggle_full_screen(sdl_display_t *disp) {
 
 int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
     if (!disp) return 0;
+    if (disp->message && SDL_GetTicks() - disp->message_time >= MESSAGE_MS) {
+        disp->message = NULL;
+        update_title(disp);
+    }
     *key_down = false;
     *quit = false;
 
@@ -675,9 +689,17 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
                 toggle_full_screen(disp);
                 break;
             }
+            if (ev.key.keysym.sym == SDLK_F5) {
+                disp->command = SDL_DISPLAY_SAVE_STATE;
+                break;
+            }
+            if (ev.key.keysym.sym == SDLK_F8) {
+                disp->command = SDL_DISPLAY_LOAD_STATE;
+                break;
+            }
             if (ev.key.keysym.sym == SDLK_F10) {
-                disp->reset = (ev.key.keysym.mod & KMOD_SHIFT) ? SDL_DISPLAY_POWER_CYCLE
-                                                              : SDL_DISPLAY_RESET;
+                disp->command = (ev.key.keysym.mod & KMOD_SHIFT) ? SDL_DISPLAY_POWER_CYCLE
+                                                                : SDL_DISPLAY_RESET;
                 break;
             }
             if (ev.key.keysym.sym == SDLK_v && (ev.key.keysym.mod & (KMOD_CTRL | KMOD_GUI))) {
@@ -728,10 +750,10 @@ char *sdl_display_take_paste(sdl_display_t *disp) {
     return text;
 }
 
-sdl_display_reset_t sdl_display_take_reset(sdl_display_t *disp) {
-    sdl_display_reset_t reset = disp->reset;
-    disp->reset = SDL_DISPLAY_NO_RESET;
-    return reset;
+sdl_display_command_t sdl_display_take_command(sdl_display_t *disp) {
+    sdl_display_command_t command = disp->command;
+    disp->command = SDL_DISPLAY_NO_COMMAND;
+    return command;
 }
 
 static void read_mouse_joystick(const sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire) {

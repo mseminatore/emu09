@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "coco.h"
+#include "state.h"
 #ifdef EMU09_SDL
 #include <SDL.h>
 #endif
@@ -194,6 +195,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->frame_done = false;
     coco->throttle.next_us = 0;
     coco->last_present_us = 0;
+    coco->state_file = STATE_DEFAULT_FILE;
     coco->unlimited_speed = false;
     coco->vdg_enabled = true;
     coco->vdg_latched_mode = 0;
@@ -289,6 +291,14 @@ void coco_power_cycle(coco_t *coco) {
             coco->bus->ram[addr] = 0;
     coco_reset(coco);
     cpu_reset(coco->cpu);
+}
+
+void coco_state_changed(coco_t *coco) {
+    /* Keys that were held are not any more; the time may have jumped */
+    keyboard_init(&coco->keyboard);
+    vdg_init(&coco->vdg);
+    sound_skip(coco->sound, coco->half_cycles / 2);
+    update_sound(coco);
 }
 
 /* Fetch and draw the current scan line, using the video mode set at this moment */
@@ -433,13 +443,21 @@ static void handle_keys(coco_t *coco) {
         SDL_free(text);
     }
 
-    switch (sdl_display_take_reset(coco->sdl_display)) {
+    switch (sdl_display_take_command(coco->sdl_display)) {
     case SDL_DISPLAY_RESET:
         coco_reset(coco);
         cpu_reset(coco->cpu);
         break;
     case SDL_DISPLAY_POWER_CYCLE:
         coco_power_cycle(coco);
+        break;
+    case SDL_DISPLAY_SAVE_STATE:
+        sdl_display_show_message(coco->sdl_display, state_save(coco, coco->state_file)
+                                 ? "state saved" : "state NOT saved");
+        break;
+    case SDL_DISPLAY_LOAD_STATE:
+        sdl_display_show_message(coco->sdl_display, state_load(coco, coco->state_file)
+                                 ? "state loaded" : "no state loaded");
         break;
     default:
         break;

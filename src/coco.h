@@ -48,6 +48,7 @@ typedef struct {
     bool       frame_done;         /* vertical sync happened since last coco_tick */
     throttle_t throttle;           /* paces frames in real time */
     uint64_t   last_present_us;    /* real time the window was last updated */
+    const char *state_file;        /* saved state for F5 and F8 */
     bool       unlimited_speed;    /* run as fast as the host allows (for tests) */
     bool       vdg_enabled;        /* whether to render VDG output */
     uint8_t    vdg_latched_mode;   /* VDG mode latched from PIA1 PB writes */
@@ -88,6 +89,9 @@ void coco_power_cycle(coco_t *coco); /* clear RAM and restart, CPU included */
 int  coco_step(coco_t *coco);  /* execute one instruction and advance machine time;
                                 * returns CPU cycles (0 for a cassette ROM trap) */
 void coco_tick(coco_t *coco);  /* call periodically for input, display and real-time pacing */
+
+/* Call after replacing the machine's state, to bring sound and display in line */
+void coco_state_changed(coco_t *coco);
 
 /* Load a ROM file: into the system ROM at $8000-$BFFF, or write-protected below that */
 bool coco_load_rom_file(coco_t *coco, const char *filename, uint16_t addr);

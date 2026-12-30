@@ -179,6 +179,7 @@ bool cassette_mount(cassette_t *cas, const char *filename) {
         fprintf(stderr, "cassette: cannot open '%s'\n", filename);
         return false;
     }
+    snprintf(cas->name, sizeof(cas->name), "%s", filename);
     printf("Cassette: mounted '%s'%s\n", filename, note);
     return true;
 }

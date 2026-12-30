@@ -8,6 +8,7 @@
 #include "romfind.h"
 #include "devices/uart.h"
 #include "coco.h"
+#include "state.h"
 #ifdef EMU09_SDL
 #include "devices/sdl_display.h"
 #endif
@@ -29,6 +30,7 @@ static void usage(const char *prog) {
     fprintf(stderr, "  -cartridge FILE Load cartridge ROM at $C000\n");
     fprintf(stderr, "  -disk FILE     Mount .DSK floppy image; repeat for drives 1-3\n");
     fprintf(stderr, "  -cas FILE      Mount .CAS cassette image\n");
+    fprintf(stderr, "  -state FILE    Continue from a saved state; F5 saves to FILE (implies -coco)\n");
     fprintf(stderr, "  -monitor        Start in monitor (default: auto-run)\n");
     fprintf(stderr, "  -h              Show this help\n");
 }
@@ -57,6 +59,7 @@ int main(int argc, char *argv[]) {
     const char *disk_images[FDC_NUM_DRIVES] = { NULL };
     int disk_count = 0;
     const char *cassette_image = NULL;
+    const char *state_file = NULL;
     const char *roms_dir = NULL;
     bool no_disk_rom = false;
     char found_basic[ROMFIND_PATH_LEN];
@@ -99,6 +102,9 @@ int main(int argc, char *argv[]) {
             coco_mode = true;
         } else if (strcmp(argv[i], "-cas") == 0 && i + 1 < argc) {
             cassette_image = argv[++i];
+            coco_mode = true;
+        } else if (strcmp(argv[i], "-state") == 0 && i + 1 < argc) {
+            state_file = argv[++i];
             coco_mode = true;
         } else if (strcmp(argv[i], "-roms") == 0 && i + 1 < argc) {
             roms_dir = argv[++i];
@@ -159,13 +165,33 @@ int main(int argc, char *argv[]) {
             coco_load_rom_file(&coco, rom_file, rom_addr);
         if (cartridge_rom)
             coco_load_cartridge(&coco, cartridge_rom);
+
+        /* Reset CPU after ROMs are loaded so vectors are valid */
+        cpu_reset(&cpu);
+
+        /* A saved state replaces all of this, but disks and tapes given here go
+         * in place of the ones it had */
+        if (state_file) {
+            coco.state_file = state_file;
+            FILE *f = fopen(state_file, "rb");
+            if (f) {
+                fclose(f);
+                if (!state_load(&coco, state_file))
+                    return 1;
+                if (filename)
+                    fprintf(stderr, "Warning: continuing from the saved state, ignoring '%s'\n",
+                            filename);
+                filename = NULL;
+            } else {
+                printf("There is no saved state '%s' yet. Press F5 in the window, or type "
+                       "'save' in the monitor, to make it.\n", state_file);
+            }
+        }
+
         for (int i = 0; i < disk_count; i++)
             coco_mount_disk(&coco, i, disk_images[i]);
         if (cassette_image)
             coco_mount_cassette(&coco, cassette_image);
-
-        /* Reset CPU after ROMs are loaded so vectors are valid */
-        cpu_reset(&cpu);
 
         monitor_init(&mon, &cpu, &bus);
         mon.coco = &coco;

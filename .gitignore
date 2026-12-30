@@ -4,6 +4,7 @@ build/
 *.bin
 roms/
 *.dsk
+*.state
 .DS_Store
 
 # In-source CMake build artifacts (project uses out-of-source build/ instead)
