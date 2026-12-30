@@ -187,6 +187,13 @@ static const uint32_t gfx_4color_css1[4] = {
 #define GFX_2COLOR_FG_CSS0  0xFF00FF00  /* CSS=0: green */
 #define GFX_2COLOR_FG_CSS1  0xFFFFFFFF  /* CSS=1: buff/white */
 
+/* Colors that an NTSC TV shows for alternating black and white columns in RG6.
+ * Which one goes with the odd columns varied each time a CoCo was turned on. */
+#define ARTIFACT_BLUE 0xFF0080FF
+#define ARTIFACT_RED  0xFFFF6000
+
+typedef enum { ARTIFACTS_BLUE_RED, ARTIFACTS_RED_BLUE, ARTIFACTS_OFF, ARTIFACTS_COUNT } artifacts_t;
+
 #define MAX_DROPS 8
 
 /* What a key does to the joystick */
@@ -212,6 +219,7 @@ struct sdl_display {
     uint8_t       joy_keys[SDL_NUM_SCANCODES]; /* JOY_* bits of each key that is down */
     bool          arrows_are_joystick;
     bool          pad_is_right;      /* controller and keys are right, mouse is left */
+    artifacts_t   artifacts;         /* F3 */
     char         *drops[MAX_DROPS];  /* files dropped on the window, oldest first */
     int           drop_count;
     uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
@@ -261,6 +269,13 @@ sdl_display_t *sdl_display_init(void) {
     /* Joystick centered until the mouse moves */
     disp->mouse_x = COCO_SCREEN_W * COCO_SCALE / 2;
     disp->mouse_y = COCO_SCREEN_H * COCO_SCALE / 2;
+
+#ifdef __APPLE__
+    /* SDL's own controller drivers list all HID devices again whenever one is
+     * unplugged. macOS can block forever in that call, which hangs the emulator.
+     * Controllers that macOS supports itself work without them. */
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+#endif
 
     /* Optional. Controllers already connected are announced as events. */
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
@@ -348,13 +363,35 @@ static void draw_graphics_line(uint32_t *out, const uint8_t *data, vdg_mode_t mo
     }
 }
 
+/* One scan line of black and white RG6 as a color TV shows it. A lit pixel next to
+ * another is white. One on its own has the color of its column, odd or even, and
+ * so does the gap between two such pixels, which makes stripes a solid color. */
+static void draw_artifact_line(uint32_t *out, const uint8_t *data, artifacts_t artifacts) {
+    uint32_t odd  = (artifacts == ARTIFACTS_BLUE_RED) ? ARTIFACT_BLUE : ARTIFACT_RED;
+    uint32_t even = (artifacts == ARTIFACTS_BLUE_RED) ? ARTIFACT_RED : ARTIFACT_BLUE;
+    bool left = false, on = (data[0] & 0x80) != 0;
+
+    for (int x = 0; x < COCO_SCREEN_W; x++) {
+        int next = x + 1;
+        bool right = next < COCO_SCREEN_W && (data[next / 8] & (0x80 >> (next % 8)));
+        if (on)
+            out[x] = (left || right) ? GFX_2COLOR_FG_CSS1 : (x & 1) ? odd : even;
+        else
+            out[x] = (left && right) ? ((x & 1) ? even : odd) : GFX_2COLOR_BG;
+        left = on;
+        on = right;
+    }
+}
+
 void sdl_display_draw_line(sdl_display_t *disp, int line, const uint8_t *data,
                            uint8_t vdg_mode_bits) {
     if (!disp || line < 0 || line >= COCO_SCREEN_H) return;
 
     vdg_mode_t mode = vdg_decode_mode(vdg_mode_bits);
     uint32_t *out = &disp->pixels[line * COCO_SCREEN_W];
-    if (mode.graphics)
+    if (mode.graphics && mode.gm == 7 && mode.css && disp->artifacts != ARTIFACTS_OFF)
+        draw_artifact_line(out, data, disp->artifacts);
+    else if (mode.graphics)
         draw_graphics_line(out, data, mode);
     else
         draw_text_line(out, data, line % COCO_CHAR_H, mode);
@@ -503,10 +540,14 @@ static void read_pad_joystick(const sdl_display_t *disp, uint8_t *x, uint8_t *y,
 
 static void update_title(sdl_display_t *disp) {
     bool swapped = disp->pad_is_right != (disp->pad != NULL);
-    char title[128];
-    snprintf(title, sizeof(title), "%s%s%s", WINDOW_TITLE,
+    static const char *artifacts[ARTIFACTS_COUNT] = {
+        "", " | TV colors swapped (F3)", " | TV colors off (F3)"
+    };
+    char title[160];
+    snprintf(title, sizeof(title), "%s%s%s%s", WINDOW_TITLE,
              disp->arrows_are_joystick ? " | arrows + Alt = joystick (F1)" : "",
-             swapped ? " | joysticks swapped (F2)" : "");
+             swapped ? " | joysticks swapped (F2)" : "",
+             artifacts[disp->artifacts]);
     SDL_SetWindowTitle(disp->window, title);
 }
 
@@ -581,6 +622,11 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             }
             if (ev.key.keysym.sym == SDLK_F2) {
                 disp->pad_is_right = !disp->pad_is_right;
+                update_title(disp);
+                break;
+            }
+            if (ev.key.keysym.sym == SDLK_F3) {
+                disp->artifacts = (artifacts_t)((disp->artifacts + 1) % ARTIFACTS_COUNT);
                 update_title(disp);
                 break;
             }

@@ -219,6 +219,8 @@ The MC6847 VDG supports 8 graphics modes, selected by the AG bit and 3 GM bits:
 - CSS=0: Black/Green
 - CSS=1: Black/Buff
 
+**Artifact colors:** RG6 pixels are finer than NTSC color can follow, so on a TV the bit patterns `01 01...` and `10 10...` in black/buff show as solid blue and red. Many games, such as Mega-Bug, rely on it and look like black and white stripes without it. Which pattern is which color depended on how the CoCo powered up, so let the user swap them.
+
 All graphics modes read from the display buffer starting at the SAM's configured display offset (default `$0400`).
 
 ---

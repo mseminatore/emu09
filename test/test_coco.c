@@ -273,6 +273,49 @@ void test_coco_main(void) {
         TESTEX("The other color set changes them", pixels[0] != blue && pixels[8] != red);
     }
     teardown();
+
+    SUITE("TV colors in PMODE 4");
+    setup_video();
+    if (coco.sdl_display) {
+        const uint32_t *pixels = sdl_display_get_pixels(coco.sdl_display);
+        const uint32_t black = 0xFF000000, white = 0xFFFFFFFF;
+        bus_write8(&bus, 0xFF22, 0xF8);
+        memset(&bus.ram[0x0400], 0, 32);
+        bus.ram[0x0400] = 0x55;             /* odd columns, on into the next byte */
+        bus.ram[0x0401] = 0x55;
+        bus.ram[0x0403] = 0xAA;             /* even columns */
+        bus.ram[0x0405] = 0x3C;             /* four together */
+        bus.ram[0x041F] = 0x01;             /* the last column */
+        run_frame();
+        uint32_t odd = pixels[1], even = pixels[24];
+        bool solid = true;
+        for (int x = 1; x < 16; x++) if (pixels[x] != odd) solid = false;
+        for (int x = 24; x < 31; x++) if (pixels[x] != even) solid = false;
+        TESTEX("Stripes become solid colors", solid && pixels[0] == black && pixels[16] == black);
+        TESTEX("Odd and even columns have different colors",
+               odd != even && odd != white && even != white && odd != black && even != black);
+        TESTEX("Wider shapes stay white", pixels[41] == black && pixels[42] == white &&
+                                          pixels[45] == white && pixels[46] == black);
+        TESTEX("The last column is colored", pixels[255] == odd && pixels[254] == black);
+        send_key(SDLK_F3, SDL_SCANCODE_F3, true);
+        run_frame();
+        run_frame();
+        TESTEX("F3 swaps the colors", pixels[1] == even && pixels[24] == odd);
+        send_key(SDLK_F3, SDL_SCANCODE_F3, true);
+        run_frame();
+        run_frame();
+        TESTEX("F3 again is black and white", pixels[0] == black && pixels[1] == white &&
+                                              pixels[2] == black && pixels[24] == white);
+        send_key(SDLK_F3, SDL_SCANCODE_F3, true);
+        run_frame();
+        run_frame();
+        TESTEX("and then back to the start", pixels[1] == odd && pixels[24] == even);
+        bus_write8(&bus, 0xFF22, 0xF0);
+        run_frame();
+        TESTEX("Green and black is not affected", pixels[1] == pixels[3] && pixels[2] == black &&
+                                                  pixels[1] == pixels[24]);
+    }
+    teardown();
 #endif
 
     SUITE("Cartridge");
