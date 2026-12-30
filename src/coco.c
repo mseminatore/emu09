@@ -248,6 +248,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     pia_init(&coco->pia1, bus, 0xFF20);
     sam_init(&coco->sam, bus, SAM_BASE_ADDR);
     vdg_init(&coco->vdg);
+    coco->vdg.lowercase = false;
     keyboard_init(&coco->keyboard);
 
     /* Wire PIA0 to keyboard + joystick */
@@ -320,6 +321,14 @@ void coco_power_cycle(coco_t *coco) {
             coco->bus->ram[addr] = 0;
     coco_reset(coco);
     cpu_reset(coco->cpu);
+}
+
+void coco_set_lowercase(coco_t *coco, bool on) {
+    coco->vdg.lowercase = on;
+    coco->vdg.dirty = true;
+#ifdef EMU09_SDL
+    sdl_display_set_lowercase(coco->sdl_display, on);
+#endif
 }
 
 void coco_state_changed(coco_t *coco) {

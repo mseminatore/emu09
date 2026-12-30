@@ -82,6 +82,7 @@ emu09 [options] [file]
 | `-disk FILE`        | Mount a `.DSK` floppy disk image (implies `-coco`). Repeat for drives 1-3 |
 | `-cas FILE`         | Mount a `.CAS` cassette image, creating it if needed (implies `-coco`) |
 | `-6309`             | Use a Hitachi 6309 CPU instead of the 6809      |
+| `-lowercase`        | Show real lowercase letters (implies `-coco`; **F6** in the window) |
 | `-printer FILE`     | Add printed text to the end of `FILE` (implies `-coco`) |
 | `-state FILE`       | Continue from a saved state; **F5** saves to `FILE` (implies `-coco`) |
 | `-monitor`          | Start in debug monitor (default: auto-run)      |
@@ -304,6 +305,7 @@ EMU09 emulates the core hardware of a TRS-80 Color Computer 1/2:
 - **MC6821 PIA ×2** — Peripheral Interface Adapters with data direction registers, control registers, CA1/CB1/CA2/CB2 edge detection, IRQ generation, and CA2/CB2 output modes (manual, handshake, pulse). PIA0 handles keyboard scanning and joystick comparator; PIA1 handles VDG mode and DAC sound control.
 - **MC6883 SAM** — Synchronous Address Multiplexer with set/clear bit-pair registers for video mode, display offset, memory size, CPU rate, and all-RAM mode. Double speed works as on a real machine: `POKE 65495,0` speeds up everything except RAM access, `POKE 65497,0` speeds up everything, and `POKE 65494,0` / `POKE 65496,0` undo them. Unlike real hardware, the picture stays readable and disk access keeps working. Sounds play at a higher pitch. Write-through to underlying RAM.
 - **MC6847 VDG** — Video Display Generator. When built with SDL2, renders 32×16 text, semigraphics, and all 8 graphics modes (CG1-CG6, RG1-RG6) in a resizable window (256×192 native, 768×576 at first). Falls back to ANSI terminal rendering when SDL2 is unavailable.
+- **Lowercase letters** — The CoCo shows lowercase as capitals in reversed colors. **F6**, or starting with `-lowercase`, shows real lowercase letters instead, as some later CoCo 2s and add-on boards for the CoCo 1 did. That is easier to read in OS-9, but programs that reverse capitals on purpose then show lowercase.
 - **TV colors** (SDL2 only) — Many games draw thin black and white stripes in PMODE 4 (color set 1), which an NTSC TV shows as blue or red ("artifact colors"). The window shows these colors too. On a CoCo 1 or 2, which stripes were blue and which red could change at each power-on, so **F3** steps through blue/red, red/blue and plain black and white.
 - **Keyboard Matrix** — 8×7 CoCo keyboard matrix. With SDL2, keys are tracked with press/release events for proper hold behavior. Letters, numbers, punctuation, arrow keys, ENTER, BREAK (Escape), CLEAR (Home or Tab), SHIFT, and SHIFT+0 upper/lower case (Caps Lock) are supported. In the terminal fallback, BREAK is Ctrl+B and CLEAR is Ctrl+L.
 - **Pasting text** (SDL2 only) — **Ctrl+V** (Cmd+V on a Mac) types the text on the clipboard, such as a BASIC listing. The emulator runs at full speed, without sound, until it is all in. Escape stops it. Each key is held until the program has read it, so nothing is lost while BASIC stores a line.
@@ -360,6 +362,10 @@ RUN
 ```
 
 OS-9 writes to its disks, so use a copy.
+
+Add `-lowercase` to see real lowercase letters. To see only capitals instead, type
+`tmode upc=1` in NitrOS-9. It starts with caps lock on; CLEAR+0 (**Tab**
+or **Home** with **0**) turns that off, so that you can type lowercase.
 
 NitrOS-9 comes in versions for the 6809 and the 6309. The 6309 disks need `-6309`; without it they stop during startup:
 

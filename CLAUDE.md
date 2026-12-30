@@ -47,7 +47,7 @@ emu09 -monitor                                        # start in the debug monit
 emu09 -6309 -disk nitros9.dsk                         # Hitachi 6309 CPU instead of the 6809
 ```
 
-`-basic`, `-extbasic`, `-cartridge`, `-disk`, `-cas`, `-roms`, `-nodisk`, `-printer`, and `-state` all imply `-coco` mode. Without `-basic`, `romfind.c` finds the system ROMs by conventional name and checks their contents. ROMs are not checked into the repo (`.gitignore`d) — see README for where to source `bas11.rom`/`extbas10.rom`. `.DSK` images are created/managed with the companion [dsktools](https://github.com/mseminatore/dsktools) project.
+`-basic`, `-extbasic`, `-cartridge`, `-disk`, `-cas`, `-roms`, `-nodisk`, `-lowercase`, `-printer`, and `-state` all imply `-coco` mode. Without `-basic`, `romfind.c` finds the system ROMs by conventional name and checks their contents. ROMs are not checked into the repo (`.gitignore`d) — see README for where to source `bas11.rom`/`extbas10.rom`. `.DSK` images are created/managed with the companion [dsktools](https://github.com/mseminatore/dsktools) project.
 
 Once running, type `h` at the `emu09>` monitor prompt for the command list (`s` step, `g` go, `b`/`bc`/`bl` breakpoints, `d` disassemble, `m` memory, `r` registers; `w` write; CoCo mode adds `v`/`sam`/`pia`/`disk`/`eject`/`cas`/`rewind`). Ctrl+C during execution breaks back into the monitor.
 
@@ -104,4 +104,5 @@ Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro
 - SDL video is drawn line by line in `update_video()` (`coco.c`), so mid-frame mode changes show; the ANSI terminal display is drawn once per frame.
 - Pasted text is typed by `paste_tick` (`keyboard.c`), which waits for the program to scan each key; `coco_tick` drops the throttle and sound meanwhile.
 - NTSC artifact colors are shown for RG6 with CSS=1 only (`draw_artifact_line`, SDL); F3 changes them.
+- Lowercase (F6, `-lowercase`) is a display setting, like F3: not part of a saved state. It changes codes `$00-$1F` everywhere, as an add-on board did.
 - SG6 is text mode with GM0 set (wired to the VDG INT/EXT line). SG8/12/24 come from text mode with a shorter SAM row (`sam_video_next_line`).

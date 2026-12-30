@@ -29,6 +29,7 @@
 
 typedef struct {
     uint8_t  mode_bits;     /* from PIA1 port B */
+    bool     lowercase;     /* show lowercase letters, not reversed capitals */
     bool     dirty;         /* screen needs refresh */
     uint8_t  last_screen[VDG_TEXT_SIZE]; /* for change detection */
     bool     first_refresh;

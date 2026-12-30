@@ -274,6 +274,38 @@ void test_coco_main(void) {
     }
     teardown();
 
+    SUITE("Lowercase letters");
+    setup_video();
+    if (coco.sdl_display) {
+        static uint32_t before[12 * 256];
+        const uint32_t *pixels = sdl_display_get_pixels(coco.sdl_display);
+        bus.ram[0x0400] = 0x41;             /* A */
+        bus.ram[0x0401] = 0x01;             /* a */
+        bus.ram[0x0402] = 0x31;             /* reversed 1 */
+        bus.ram[0x0403] = 0x60;             /* space */
+        run_frame();
+        memcpy(before, pixels, sizeof(before));
+        uint32_t paper = pixels[24];
+        TESTEX("Shown as reversed capitals", pixels[8] != paper);
+        coco_reset(&coco);
+        bus_write8(&bus, 0xFFC9, 0);
+        send_key(SDLK_F6, SDL_SCANCODE_F6, true);
+        run_frame();
+        run_frame();
+        TESTEX("F6 gives them the paper color of capitals", pixels[8] == paper &&
+               pixels[3 * 256 + 10] != paper);
+        bool same = true;
+        for (int y = 0; y < 12; y++)
+            for (int x = 0; x < 32; x++)
+                if (x / 8 != 1 && pixels[y * 256 + x] != before[y * 256 + x]) same = false;
+        TESTEX("Other characters stay the same", same);
+        send_key(SDLK_F6, SDL_SCANCODE_F6, true);
+        run_frame();
+        run_frame();
+        TESTEX("F6 again goes back", memcmp(before, pixels, sizeof(before)) == 0);
+    }
+    teardown();
+
     SUITE("TV colors in PMODE 4");
     setup_video();
     if (coco.sdl_display) {

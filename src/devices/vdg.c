@@ -139,6 +139,8 @@ void vdg_refresh(vdg_t *vdg, bus_t *bus, sam_t *sam) {
                         printf("%s ", sg4_color(color));
                     }
                     printf("\x1b[0m");
+                } else if (vdg->lowercase && byte < 0x20) {
+                    printf("\x1b[7m%c\x1b[0m", byte == 0x1F ? '_' : '`' + byte);
                 } else if (is_inverse(byte)) {
                     printf("\x1b[7m%c\x1b[0m", coco_to_ascii(byte));
                 } else {

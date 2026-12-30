@@ -30,6 +30,7 @@ static void usage(const char *prog) {
     fprintf(stderr, "  -cartridge FILE Load cartridge ROM at $C000\n");
     fprintf(stderr, "  -disk FILE     Mount .DSK floppy image; repeat for drives 1-3\n");
     fprintf(stderr, "  -cas FILE      Mount .CAS cassette image\n");
+    fprintf(stderr, "  -lowercase      Show lowercase letters, not reversed capitals (implies -coco)\n");
     fprintf(stderr, "  -printer FILE  Add printed text to FILE (implies -coco)\n");
     fprintf(stderr, "  -state FILE    Continue from a saved state; F5 saves to FILE (implies -coco)\n");
     fprintf(stderr, "  -monitor        Start in monitor (default: auto-run)\n");
@@ -45,6 +46,7 @@ int main(int argc, char *argv[]) {
 
     bool coco_mode = false;
     bool use_6309 = false;
+    bool lowercase = false;
     bool start_in_monitor = false;
     load_format_t fmt = LOAD_FMT_AUTO;
     const char *filename = NULL;
@@ -80,6 +82,9 @@ int main(int argc, char *argv[]) {
             has_exec = true;
         } else if (strcmp(argv[i], "-6309") == 0) {
             use_6309 = true;
+        } else if (strcmp(argv[i], "-lowercase") == 0) {
+            lowercase = true;
+            coco_mode = true;
         } else if (strcmp(argv[i], "-coco") == 0) {
             coco_mode = true;
         } else if (strcmp(argv[i], "-basic") == 0 && i + 1 < argc) {
@@ -158,6 +163,7 @@ int main(int argc, char *argv[]) {
 
     if (coco_mode) {
         coco_init(&coco, &cpu, &bus);
+        coco_set_lowercase(&coco, lowercase);
         cpu_init(&cpu, &bus);
         cpu.is_6309 = use_6309;
 

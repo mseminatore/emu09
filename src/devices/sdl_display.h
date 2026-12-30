@@ -23,6 +23,9 @@ void sdl_display_shutdown(sdl_display_t *disp);
 void sdl_display_draw_line(sdl_display_t *disp, int line, const uint8_t *data,
                            uint8_t vdg_mode_bits);
 
+/* Show lowercase letters as such, not as reversed capitals. F6 changes it too. */
+void sdl_display_set_lowercase(sdl_display_t *disp, bool on);
+
 /* Show the lines drawn so far in the window */
 void sdl_display_present(sdl_display_t *disp);
 

@@ -97,6 +97,9 @@ int  coco_step(coco_t *coco);  /* execute one instruction and advance machine ti
                                 * returns CPU cycles (0 for a cassette ROM trap) */
 void coco_tick(coco_t *coco);  /* call periodically for input, display and real-time pacing */
 
+/* Show real lowercase letters, as some later CoCo 2s and add-on boards did */
+void coco_set_lowercase(coco_t *coco, bool on);
+
 /* Call after replacing the machine's state, to bring sound and display in line */
 void coco_state_changed(coco_t *coco);
 
