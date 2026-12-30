@@ -211,7 +211,7 @@ struct sdl_display {
     SDL_GameController *pad;         /* game controller, or NULL */
     uint8_t       joy_keys[SDL_NUM_SCANCODES]; /* JOY_* bits of each key that is down */
     bool          arrows_are_joystick;
-    bool          joysticks_swapped; /* mouse is left, controller and keys are right */
+    bool          pad_is_right;      /* controller and keys are right, mouse is left */
     char         *drops[MAX_DROPS];  /* files dropped on the window, oldest first */
     int           drop_count;
     uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
@@ -501,8 +501,20 @@ static void read_pad_joystick(const sdl_display_t *disp, uint8_t *x, uint8_t *y,
     *fire = (keys & JOY_FIRE) != 0;
 }
 
-/* Use the first available controller if there isn't one in use */
+static void update_title(sdl_display_t *disp) {
+    bool swapped = disp->pad_is_right != (disp->pad != NULL);
+    char title[128];
+    snprintf(title, sizeof(title), "%s%s%s", WINDOW_TITLE,
+             disp->arrows_are_joystick ? " | arrows + Alt = joystick (F1)" : "",
+             swapped ? " | joysticks swapped (F2)" : "");
+    SDL_SetWindowTitle(disp->window, title);
+}
+
+/* Use the first available controller if there isn't one in use. Most games for
+ * one player read the right joystick, so that is what a controller starts as. */
 static void open_pad(sdl_display_t *disp) {
+    if (disp->pad)
+        return;
     for (int i = 0; !disp->pad && i < SDL_NumJoysticks(); i++) {
         if (!SDL_IsGameController(i))
             continue;
@@ -513,14 +525,8 @@ static void open_pad(sdl_display_t *disp) {
             fflush(stdout);
         }
     }
-}
-
-static void update_title(sdl_display_t *disp) {
-    char title[128];
-    snprintf(title, sizeof(title), "%s%s%s", WINDOW_TITLE,
-             disp->arrows_are_joystick ? " | arrows + Alt = joystick (F1)" : "",
-             disp->joysticks_swapped ? " | joysticks swapped (F2)" : "");
-    SDL_SetWindowTitle(disp->window, title);
+    disp->pad_is_right = (disp->pad != NULL);
+    update_title(disp);
 }
 
 void sdl_display_add_drop(sdl_display_t *disp, char *filename) {
@@ -574,7 +580,7 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
                 break;
             }
             if (ev.key.keysym.sym == SDLK_F2) {
-                disp->joysticks_swapped = !disp->joysticks_swapped;
+                disp->pad_is_right = !disp->pad_is_right;
                 update_title(disp);
                 break;
             }
@@ -631,8 +637,8 @@ static void read_mouse_joystick(const sdl_display_t *disp, uint8_t *x, uint8_t *
 
 void sdl_display_get_joysticks(sdl_display_t *disp, uint8_t axis[4], bool fire[2]) {
     if (!disp) return;
-    int mouse = disp->joysticks_swapped ? 1 : 0;
-    int pad = 1 - mouse;
+    int pad = disp->pad_is_right ? 0 : 1;
+    int mouse = 1 - pad;
     read_mouse_joystick(disp, &axis[mouse * 2], &axis[mouse * 2 + 1], &fire[mouse]);
     read_pad_joystick(disp, &axis[pad * 2], &axis[pad * 2 + 1], &fire[pad]);
 }

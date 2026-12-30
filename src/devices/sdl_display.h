@@ -35,8 +35,9 @@ const uint32_t *sdl_display_get_pixels(const sdl_display_t *disp);
 int  sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit);
 
 /* Joystick positions (0-63; right X, right Y, left X, left Y) and fire buttons
- * (right, left). The mouse is the right joystick; the first game controller and
- * the joystick keys are the left one. F2 swaps them. */
+ * (right, left). One joystick is the mouse, the other the first game controller
+ * and the joystick keys. The mouse is the right one until a controller is
+ * connected, which then takes its place. F2 swaps them. */
 void sdl_display_get_joysticks(sdl_display_t *disp, uint8_t axis[4], bool fire[2]);
 
 /* Queue a file dropped on the window. Takes ownership of an SDL-allocated name. */

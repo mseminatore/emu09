@@ -56,6 +56,13 @@ static int time_of(uint16_t addr) {
 }
 
 #ifdef EMU09_SDL
+static bool controller_connected(void) {
+    for (int i = 0; i < SDL_NumJoysticks(); i++)
+        if (SDL_IsGameController(i))
+            return true;
+    return false;
+}
+
 static void send_key(SDL_Keycode sym, SDL_Scancode scancode, bool down) {
     SDL_Event ev;
     memset(&ev, 0, sizeof(ev));
@@ -347,6 +354,10 @@ void test_coco_main(void) {
     setup();
     if (coco.sdl_display) {
         run_frame();
+        if (controller_connected()) {    /* a real one: put the keys on the left */
+            send_key(SDLK_F2, SDL_SCANCODE_F2, true);
+            run_frame();
+        }
         TESTEX("Centered at rest", coco.joy_axis[2] == 31 && coco.joy_axis[3] == 31 &&
                                    !coco.joy_fire[1]);
         send_key(SDLK_KP_7, SDL_SCANCODE_KP_7, true);
@@ -390,6 +401,42 @@ void test_coco_main(void) {
         TESTEX("F2 again swaps them back", coco.joy_axis[0] == 0 && coco.joy_axis[2] == 63);
     }
     teardown();
+
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    SUITE("Game controller");
+    setup();
+    if (coco.sdl_display && !controller_connected()) { /* a real one would be used instead */
+        send_key(SDLK_F2, SDL_SCANCODE_F2, true);  /* undone by connecting */
+        run_frame();
+        int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+                                              SDL_CONTROLLER_AXIS_MAX,
+                                              SDL_CONTROLLER_BUTTON_MAX, 0);
+        SDL_Joystick *stick = index < 0 ? NULL : SDL_JoystickOpen(index);
+        if (stick) {
+            SDL_Event ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.type = SDL_MOUSEMOTION;        /* to the top left corner */
+            SDL_PushEvent(&ev);
+            SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_LEFTX, 32767);
+            SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_A, 1);
+            for (int i = 0; i < 3; i++) run_frame();
+            TESTEX("A controller is the right joystick",
+                   coco.joy_axis[0] == 63 && coco.joy_axis[1] == 31 && coco.joy_fire[0]);
+            TESTEX("and the mouse the left one",
+                   coco.joy_axis[2] == 0 && coco.joy_axis[3] == 0 && !coco.joy_fire[1]);
+            send_key(SDLK_F2, SDL_SCANCODE_F2, true);
+            run_frame();
+            TESTEX("F2 swaps them", coco.joy_axis[0] == 0 && coco.joy_axis[2] == 63);
+            send_key(SDLK_F2, SDL_SCANCODE_F2, true);
+            SDL_JoystickClose(stick);
+            SDL_JoystickDetachVirtual(index);
+            for (int i = 0; i < 3; i++) run_frame();
+            TESTEX("Without it the mouse is the right one again",
+                   coco.joy_axis[0] == 0 && coco.joy_axis[2] == 31 && !coco.joy_fire[1]);
+        }
+    }
+    teardown();
+#endif
 
     SUITE("SDL keyboard events");
     setup();
