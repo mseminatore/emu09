@@ -129,6 +129,11 @@ void sound_flush(sound_t *snd, uint64_t cpu_cycles) {
     SDL_UnlockAudioDevice(snd->dev);
 }
 
+void sound_skip(sound_t *snd, uint64_t cpu_cycles) {
+    if (snd)
+        snd->last_cycle = cpu_cycles;
+}
+
 void sound_shutdown(sound_t *snd) {
     if (!snd) return;
     if (snd->dev)
@@ -150,6 +155,9 @@ void sound_set_level(sound_t *snd, uint8_t level, uint64_t cpu_cycles) {
     (void)snd; (void)level; (void)cpu_cycles;
 }
 void sound_flush(sound_t *snd, uint64_t cpu_cycles) {
+    (void)snd; (void)cpu_cycles;
+}
+void sound_skip(sound_t *snd, uint64_t cpu_cycles) {
     (void)snd; (void)cpu_cycles;
 }
 void sound_shutdown(sound_t *snd) { (void)snd; }

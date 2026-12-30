@@ -76,12 +76,24 @@ static const key_mapping_t key_map[] = {
     {'\'', 7, 4, true}, {'(', 0, 5, true},  {')', 1, 5, true},
     {'*', 2, 5, true},  {'+', 3, 5, true},  {'<', 4, 5, true},
     {'=', 5, 5, true},  {'>', 6, 5, true},  {'?', 7, 5, true},
+
+    /* BASIC reads these from the arrow and CLEAR keys */
+    {'^', 3, 3, false}, {'_', 3, 3, true},  {'[', 4, 3, true},
+    {']', 6, 3, true},  {'\\', 1, 6, true},
 };
 
 #define KEY_MAP_SIZE (sizeof(key_map) / sizeof(key_map[0]))
 
 #define KB_MIN_HOLD_FRAMES 4
 #define KB_TYPE_GAP_FRAMES 2
+
+/* Frames in which the program must see a pasted key down, then up. BASIC looks
+ * twice, 10 ms apart, before it accepts a key. */
+#define KB_PASTE_DOWN_FRAMES 3
+#define KB_PASTE_UP_FRAMES   2
+/* Not looking for this long means it is doing something else than reading text.
+ * Storing a line in a long BASIC program takes about a second. */
+#define KB_PASTE_STALL_FRAMES 180
 
 static bool char_available(void) {
 #ifdef _WIN32
@@ -130,7 +142,7 @@ static bool kb_lookup(int code, kb_key_t *key) {
             key->row = key_map[i].row;
             if (key_map[i].shift)
                 key->shift = KB_SHIFT_ON;
-            else if (code == ':' || code == '@')
+            else if (code == ':' || code == '@' || code == '^')
                 key->shift = KB_SHIFT_OFF;
             return true;
         }
@@ -147,6 +159,10 @@ static void kb_update_matrix(keyboard_t *kb) {
         kb->matrix[kb->keys[i].col] &= (uint8_t)~(1 << kb->keys[i].row);
         if (kb->keys[i].shift != KB_SHIFT_HOST)
             shift = kb->keys[i].shift; /* the newest such key decides */
+    }
+    if (kb->paste_key.down) {
+        kb->matrix[kb->paste_key.col] &= (uint8_t)~(1 << kb->paste_key.row);
+        shift = (kb->paste_key.shift == KB_SHIFT_ON) ? KB_SHIFT_ON : KB_SHIFT_OFF;
     }
 
     /* SHIFT = PB7, PA6 */
@@ -165,7 +181,8 @@ static void kb_remove(keyboard_t *kb, int index) {
 void keyboard_init(keyboard_t *kb) {
     kb->key_count = 0;
     kb->type_gap = 0;
-    kb_update_matrix(kb);
+    kb->scanned = 0;
+    keyboard_paste_cancel(kb); /* updates the matrix */
 }
 
 /* Read one key code from the terminal, or -1 if there is none */
@@ -223,6 +240,7 @@ void keyboard_update(keyboard_t *kb) {
 uint8_t keyboard_read(keyboard_t *kb, uint8_t col_select) {
     /* col_select: PB ORB value, each bit selects a column (active low) */
     uint8_t result = 0xFF;
+    kb->scanned |= (uint8_t)~col_select;
     for (int col = 0; col < KB_ROWS; col++) {
         if (!(col_select & (1 << col))) {
             /* this column is selected (active low) */
@@ -262,7 +280,102 @@ void keyboard_key_event(keyboard_t *kb, int key_code, bool pressed) {
     kb_update_matrix(kb);
 }
 
+/* Read one character as ASCII, or 0 if it has no equivalent */
+static int next_char(const char **text) {
+    static const struct { const char *utf8; char ascii; } table[] = {
+        { "\xE2\x80\x98", '\'' }, { "\xE2\x80\x99", '\'' }, /* curly quotes */
+        { "\xE2\x80\x9C", '"' },  { "\xE2\x80\x9D", '"' },
+        { "\xE2\x80\x93", '-' },  { "\xE2\x80\x94", '-' },  /* dashes */
+        { "\xE2\x88\x92", '-' },                            /* minus sign */
+        { "\xE2\x86\x91", '^' },                            /* up arrow */
+        { "\xC2\xA0", ' ' },                                /* no-break space */
+    };
+    const char *p = *text;
+    uint8_t c = (uint8_t)*p;
+    if (c < 0x80) {
+        *text = p + 1;
+        return c == '\t' ? ' ' : c;
+    }
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+        size_t len = strlen(table[i].utf8);
+        if (strncmp(p, table[i].utf8, len) == 0) {
+            *text = p + len;
+            return table[i].ascii;
+        }
+    }
+    do p++; while (((uint8_t)*p & 0xC0) == 0x80); /* skip the whole character */
+    *text = p;
+    return 0;
+}
+
+int keyboard_paste(keyboard_t *kb, const char *text) {
+    if (kb->paste_pos > 0) { /* drop what has been typed */
+        kb->paste_len -= kb->paste_pos;
+        memmove(kb->paste, kb->paste + kb->paste_pos, (size_t)kb->paste_len);
+        kb->paste_pos = 0;
+    }
+
+    int skipped = 0;
+    bool after_cr = false;
+    while (*text) {
+        int c = next_char(&text);
+        bool lf_of_crlf = (c == '\n' && after_cr);
+        after_cr = (c == '\r');
+        if (lf_of_crlf)
+            continue;
+
+        kb_key_t key;
+        bool ok = ((c >= ' ' && c < 0x7F) || c == '\r' || c == '\n') && kb_lookup(c, &key);
+        if (ok && kb->paste_len < KB_PASTE_MAX)
+            kb->paste[kb->paste_len++] = (uint8_t)c;
+        else
+            skipped++;
+    }
+    kb->paste_stalled = 0;
+    return skipped;
+}
+
+void keyboard_paste_cancel(keyboard_t *kb) {
+    kb->paste_len = kb->paste_pos = 0;
+    memset(&kb->paste_key, 0, sizeof(kb->paste_key));
+    kb->paste_seen = KB_PASTE_UP_FRAMES; /* ready for the next key */
+    kb->paste_stalled = 0;
+    kb_update_matrix(kb);
+}
+
+bool keyboard_is_pasting(const keyboard_t *kb) {
+    return kb->paste_pos < kb->paste_len || kb->paste_key.down;
+}
+
+bool keyboard_paste_active(const keyboard_t *kb) {
+    return keyboard_is_pasting(kb) && kb->paste_stalled < KB_PASTE_STALL_FRAMES;
+}
+
+static void paste_tick(keyboard_t *kb) {
+    if (kb->scanned & (1 << kb->paste_key.col)) {
+        kb->paste_seen++;
+        kb->paste_stalled = 0;
+    } else {
+        kb->paste_stalled++;
+    }
+
+    if (kb->paste_key.down) {
+        if (kb->paste_seen >= KB_PASTE_DOWN_FRAMES) {
+            kb->paste_key.down = false;
+            kb->paste_seen = 0;
+        }
+    } else if (kb->paste_seen >= KB_PASTE_UP_FRAMES) {
+        kb_lookup(kb->paste[kb->paste_pos++], &kb->paste_key);
+        kb->paste_key.down = true;
+        kb->paste_seen = 0;
+    }
+}
+
 void keyboard_frame_tick(keyboard_t *kb) {
+    if (keyboard_is_pasting(kb))
+        paste_tick(kb);
+    kb->scanned = 0;
+
     for (int i = kb->key_count - 1; i >= 0; i--) {
         if (kb->keys[i].min_frames > 0)
             kb->keys[i].min_frames--;

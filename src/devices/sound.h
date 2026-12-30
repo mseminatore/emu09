@@ -34,6 +34,9 @@ void sound_set_level(sound_t *snd, uint8_t level, uint64_t cpu_cycles);
 /* Generate audio samples for elapsed CPU cycles, call from coco_tick */
 void sound_flush(sound_t *snd, uint64_t cpu_cycles);
 
+/* Pass over the time up to cpu_cycles without making sound */
+void sound_skip(sound_t *snd, uint64_t cpu_cycles);
+
 /* Clean up SDL audio */
 void sound_shutdown(sound_t *snd);
 

@@ -481,6 +481,85 @@ void test_coco_main(void) {
     teardown();
 #endif
 
+    SUITE("Window size");
+    setup();
+    SDL_Window *window = SDL_GetWindowFromID(1);
+    for (Uint32 id = 1; !window && id < 1000; id++)
+        window = SDL_GetWindowFromID(id);
+    if (coco.sdl_display && window && !controller_connected()) {
+        SDL_Event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = SDL_MOUSEMOTION;
+        SDL_SetWindowSize(window, 1000, 480);   /* picture is 640 wide, from x=180 */
+        ev.motion.x = 180 + 639;
+        ev.motion.y = 479;
+        SDL_PushEvent(&ev);
+        run_frame();
+        TESTEX("The mouse covers the picture, not the window",
+               coco.joy_axis[0] == 63 && coco.joy_axis[1] == 63);
+        ev.motion.x = 180;
+        ev.motion.y = 0;
+        SDL_PushEvent(&ev);
+        run_frame();
+        TESTEX("from its left edge", coco.joy_axis[0] == 0 && coco.joy_axis[1] == 0);
+        ev.motion.x = 180 + 320;
+        ev.motion.y = 240;
+        SDL_PushEvent(&ev);
+        run_frame();
+        TESTEX("and the middle is the middle",
+               coco.joy_axis[0] == 31 && coco.joy_axis[1] == 31);
+    }
+    teardown();
+
+    SUITE("Reset key");
+    setup();
+    if (coco.sdl_display) {
+        coco.sys_rom[0x3FFE] = 0xA0;
+        coco.sys_rom[0x3FFF] = 0x27;
+        bus_write8(&bus, 0x1234, 0x56);
+        bus_write8(&bus, 0xFFDF, 0);            /* all-RAM on */
+        bus_write8(&bus, 0x9000, 0x78);
+        cpu.pc = 0x4000;
+        cpu.halted = true;
+        send_key(SDLK_F10, SDL_SCANCODE_F10, true);
+        run_frame();
+        TESTEX("F10 restarts the CPU", cpu.pc == 0xA027 && !cpu.halted);
+        TESTEX("puts the ROM back", !sam_get_all_ram(&coco.sam));
+        TESTEX("and keeps memory", bus.ram[0x1234] == 0x56 && bus.ram[0x9000] == 0x78);
+        SDL_Event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = SDL_KEYDOWN;
+        ev.key.keysym.sym = SDLK_F10;
+        ev.key.keysym.scancode = SDL_SCANCODE_F10;
+        ev.key.keysym.mod = KMOD_LSHIFT;
+        cpu.pc = 0x4000;
+        SDL_PushEvent(&ev);
+        run_frame();
+        TESTEX("Shift+F10 also clears memory", cpu.pc == 0xA027 && bus.ram[0x1234] == 0 &&
+                                               bus.ram[0x9000] == 0);
+    }
+    teardown();
+
+    SUITE("Pasting from the clipboard");
+    setup();
+    if (coco.sdl_display && SDL_SetClipboardText("ab") == 0) {
+        SDL_Event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = SDL_KEYDOWN;
+        ev.key.keysym.sym = SDLK_v;
+        ev.key.keysym.scancode = SDL_SCANCODE_V;
+        ev.key.keysym.mod = KMOD_LCTRL;
+        SDL_PushEvent(&ev);
+        run_frame();
+        TESTEX("Ctrl+V pastes instead of typing V",
+               keyboard_is_pasting(&coco.keyboard) && coco.keyboard.key_count == 0);
+        for (int i = 0; i < 200; i++) run_frame(); /* nothing reads it: normal speed again */
+        send_key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE, true);
+        run_frame();
+        TESTEX("Escape ends it", !keyboard_is_pasting(&coco.keyboard));
+    }
+    teardown();
+
     SUITE("SDL keyboard events");
     setup();
     if (coco.sdl_display) {

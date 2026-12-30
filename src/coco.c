@@ -190,6 +190,7 @@ void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus) {
     coco->line_drawn = false;
     coco->frame_done = false;
     coco->throttle.next_us = 0;
+    coco->last_present_us = 0;
     coco->unlimited_speed = false;
     coco->vdg_enabled = true;
     coco->vdg_latched_mode = 0;
@@ -272,9 +273,19 @@ void coco_reset(coco_t *coco) {
     keyboard_init(&coco->keyboard);
     fdc_reset(&coco->fdc);
     cassette_set_motor(&coco->cassette, false);
+    coco->vdg_latched_mode = 0;
+    coco->joy_mux = 0;
     coco->last_line = coco->half_cycles;
     coco->line = 0;
     coco->line_drawn = false;
+}
+
+void coco_power_cycle(coco_t *coco) {
+    for (int addr = 0; addr < BUS_MEM_SIZE; addr++)
+        if (!bus_is_rom(coco->bus, (uint16_t)addr))
+            coco->bus->ram[addr] = 0;
+    coco_reset(coco);
+    cpu_reset(coco->cpu);
 }
 
 /* Fetch and draw the current scan line, using the video mode set at this moment */
@@ -391,9 +402,57 @@ static void mount_dropped_files(coco_t *coco) {
         SDL_free(filename);
     }
 }
+
+static void handle_keys(coco_t *coco) {
+    bool key_down, quit;
+    int key;
+    while ((key = sdl_display_poll(coco->sdl_display, &key_down, &quit)) != 0 || quit) {
+        if (quit) {
+            coco->sdl_quit = true;
+            break;
+        }
+        /* While text is being pasted, only BREAK works, and ends it */
+        if (key_down && keyboard_is_pasting(&coco->keyboard)) {
+            if (key != KEY_BREAK)
+                continue;
+            keyboard_paste_cancel(&coco->keyboard);
+        }
+        keyboard_key_event(&coco->keyboard, key, key_down);
+    }
+
+    char *text = sdl_display_take_paste(coco->sdl_display);
+    if (text) {
+        int skipped = keyboard_paste(&coco->keyboard, text);
+        if (skipped > 0) {
+            fprintf(stderr, "Paste: left out %d characters that the CoCo can't type "
+                    "or that didn't fit\n", skipped);
+        }
+        SDL_free(text);
+    }
+
+    switch (sdl_display_take_reset(coco->sdl_display)) {
+    case SDL_DISPLAY_RESET:
+        coco_reset(coco);
+        cpu_reset(coco->cpu);
+        break;
+    case SDL_DISPLAY_POWER_CYCLE:
+        coco_power_cycle(coco);
+        break;
+    default:
+        break;
+    }
+}
 #endif
 
+/* While text is pasted the machine runs as fast as it can, without sound. The
+ * window is updated less often then, because that waits for the screen. */
+#define FAST_PRESENT_US 50000
+
 void coco_tick(coco_t *coco) {
+    bool fast = keyboard_paste_active(&coco->keyboard);
+    if (fast)
+        sound_skip(coco->sound, coco->half_cycles / 2);
+
     /* Flush audio samples based on elapsed CPU cycles */
     sound_flush(coco->sound, coco->half_cycles / 2);
 
@@ -403,20 +462,19 @@ void coco_tick(coco_t *coco) {
     if (coco->frame_done) {
         coco->frame_done = false;
 
-        if (!coco->unlimited_speed)
+        if (!coco->unlimited_speed && !fast)
             throttle_wait(&coco->throttle, COCO_FRAME_US);
 
 #ifdef EMU09_SDL
         if (coco->sdl_display) {
-            bool key_down, quit;
-            int key;
-            while ((key = sdl_display_poll(coco->sdl_display, &key_down, &quit)) != 0 || quit) {
-                if (quit) { coco->sdl_quit = true; break; }
-                if (key) keyboard_key_event(&coco->keyboard, key, key_down);
+            uint64_t now = throttle_now_us();
+            if (!fast || now - coco->last_present_us >= FAST_PRESENT_US) {
+                coco->last_present_us = now;
+                handle_keys(coco);
+                mount_dropped_files(coco);
+                sdl_display_get_joysticks(coco->sdl_display, coco->joy_axis, coco->joy_fire);
+                sdl_display_present(coco->sdl_display);
             }
-            mount_dropped_files(coco);
-            sdl_display_get_joysticks(coco->sdl_display, coco->joy_axis, coco->joy_fire);
-            sdl_display_present(coco->sdl_display);
         } else
 #endif
         {

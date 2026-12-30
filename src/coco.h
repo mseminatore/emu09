@@ -47,6 +47,7 @@ typedef struct {
     bool       line_drawn;         /* picture part of this line has started */
     bool       frame_done;         /* vertical sync happened since last coco_tick */
     throttle_t throttle;           /* paces frames in real time */
+    uint64_t   last_present_us;    /* real time the window was last updated */
     bool       unlimited_speed;    /* run as fast as the host allows (for tests) */
     bool       vdg_enabled;        /* whether to render VDG output */
     uint8_t    vdg_latched_mode;   /* VDG mode latched from PIA1 PB writes */
@@ -82,7 +83,8 @@ typedef struct {
 } coco_t;
 
 void coco_init(coco_t *coco, cpu_t *cpu, bus_t *bus);
-void coco_reset(coco_t *coco);
+void coco_reset(coco_t *coco);       /* devices only; follow with cpu_reset */
+void coco_power_cycle(coco_t *coco); /* clear RAM and restart, CPU included */
 int  coco_step(coco_t *coco);  /* execute one instruction and advance machine time;
                                 * returns CPU cycles (0 for a cassette ROM trap) */
 void coco_tick(coco_t *coco);  /* call periodically for input, display and real-time pacing */

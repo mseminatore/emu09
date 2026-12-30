@@ -11,7 +11,7 @@
 #define COCO_SCREEN_H  192
 #define COCO_CHAR_W    8
 #define COCO_CHAR_H    12
-#define COCO_SCALE     3
+#define COCO_SCALE     3   /* window size to start with */
 
 typedef struct sdl_display sdl_display_t;
 
@@ -45,6 +45,13 @@ void sdl_display_add_drop(sdl_display_t *disp, char *filename);
 
 /* Take the next file dropped on the window, or NULL. Free it with SDL_free. */
 char *sdl_display_take_drop(sdl_display_t *disp);
+
+/* Take the text to paste (Ctrl+V or Cmd+V), or NULL. Free it with SDL_free. */
+char *sdl_display_take_paste(sdl_display_t *disp);
+
+/* Take the reset asked for with F10, or Shift+F10 for a power cycle */
+typedef enum { SDL_DISPLAY_NO_RESET, SDL_DISPLAY_RESET, SDL_DISPLAY_POWER_CYCLE } sdl_display_reset_t;
+sdl_display_reset_t sdl_display_take_reset(sdl_display_t *disp);
 
 #endif /* EMU09_SDL */
 #endif /* SDL_DISPLAY_H */

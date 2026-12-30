@@ -213,7 +213,7 @@ struct sdl_display {
     SDL_Renderer *renderer;
     SDL_Texture  *texture;
     uint32_t      pixels[COCO_SCREEN_W * COCO_SCREEN_H];
-    int           mouse_x, mouse_y;  /* last mouse position in window coords */
+    uint8_t       mouse_x, mouse_y;  /* last mouse position over the picture (0-63) */
     bool          mouse_button;      /* left button held */
     SDL_GameController *pad;         /* game controller, or NULL */
     uint8_t       joy_keys[SDL_NUM_SCANCODES]; /* JOY_* bits of each key that is down */
@@ -222,6 +222,8 @@ struct sdl_display {
     artifacts_t   artifacts;         /* F3 */
     char         *drops[MAX_DROPS];  /* files dropped on the window, oldest first */
     int           drop_count;
+    char         *paste;             /* clipboard text to paste, or NULL */
+    sdl_display_reset_t reset;
     uint8_t       key_codes[SDL_NUM_SCANCODES]; /* code sent for each key that is down */
 };
 
@@ -238,7 +240,7 @@ sdl_display_t *sdl_display_init(void) {
         WINDOW_TITLE,
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         COCO_SCREEN_W * COCO_SCALE, COCO_SCREEN_H * COCO_SCALE,
-        SDL_WINDOW_SHOWN
+        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
     );
     if (!disp->window) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -246,6 +248,8 @@ sdl_display_t *sdl_display_init(void) {
         SDL_Quit();
         return NULL;
     }
+
+    SDL_SetWindowMinimumSize(disp->window, COCO_SCREEN_W, COCO_SCREEN_H);
 
     disp->renderer = SDL_CreateRenderer(disp->window, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -267,8 +271,7 @@ sdl_display_t *sdl_display_init(void) {
     memset(disp->pixels, 0, sizeof(disp->pixels));
 
     /* Joystick centered until the mouse moves */
-    disp->mouse_x = COCO_SCREEN_W * COCO_SCALE / 2;
-    disp->mouse_y = COCO_SCREEN_H * COCO_SCALE / 2;
+    disp->mouse_x = disp->mouse_y = JOY_CENTER;
 
 #ifdef __APPLE__
     /* SDL's own controller drivers list all HID devices again whenever one is
@@ -288,6 +291,7 @@ void sdl_display_shutdown(sdl_display_t *disp) {
     if (!disp) return;
     for (int i = 0; i < disp->drop_count; i++)
         SDL_free(disp->drops[i]);
+    SDL_free(disp->paste);
     if (disp->pad)      SDL_GameControllerClose(disp->pad);
     if (disp->texture)  SDL_DestroyTexture(disp->texture);
     if (disp->renderer) SDL_DestroyRenderer(disp->renderer);
@@ -401,6 +405,18 @@ const uint32_t *sdl_display_get_pixels(const sdl_display_t *disp) {
     return disp->pixels;
 }
 
+/* The largest 4:3 area in the middle of a window of this size */
+static SDL_Rect picture_area(int w, int h) {
+    SDL_Rect r = { 0, 0, w, h };
+    if (w * COCO_SCREEN_H > h * COCO_SCREEN_W)
+        r.w = h * COCO_SCREEN_W / COCO_SCREEN_H;
+    else
+        r.h = w * COCO_SCREEN_H / COCO_SCREEN_W;
+    r.x = (w - r.w) / 2;
+    r.y = (h - r.h) / 2;
+    return r;
+}
+
 void sdl_display_present(sdl_display_t *disp) {
     if (!disp) return;
 
@@ -409,7 +425,10 @@ void sdl_display_present(sdl_display_t *disp) {
 
     SDL_SetRenderDrawColor(disp->renderer, 0, 0, 0, 255);
     SDL_RenderClear(disp->renderer);
-    SDL_RenderCopy(disp->renderer, disp->texture, NULL, NULL);
+    int w = 0, h = 0;
+    SDL_GetRendererOutputSize(disp->renderer, &w, &h);
+    SDL_Rect area = picture_area(w, h);
+    SDL_RenderCopy(disp->renderer, disp->texture, NULL, &area);
     SDL_RenderPresent(disp->renderer);
 }
 
@@ -437,7 +456,7 @@ static int translate_key(SDL_Keycode sym, bool shifted) {
     case SDLK_3: return shifted ? '#' : '3';
     case SDLK_4: return shifted ? '$' : '4';
     case SDLK_5: return shifted ? '%' : '5';
-    case SDLK_6: return shifted ? '^' : '6';   /* ^ not on CoCo — unmapped */
+    case SDLK_6: return shifted ? '^' : '6';   /* up arrow on the CoCo */
     case SDLK_7: return shifted ? '&' : '7';
     case SDLK_8: return shifted ? '*' : '8';
     case SDLK_9: return shifted ? '(' : '9';
@@ -452,7 +471,9 @@ static int translate_key(SDL_Keycode sym, bool shifted) {
     case SDLK_SLASH:      return shifted ? '?' : '/';
     case SDLK_MINUS:      return shifted ? '=' : '-';  /* CoCo: Shift+- = = */
     case SDLK_EQUALS:     return shifted ? '+' : '=';
-    case SDLK_LEFTBRACKET:  return 0;  /* no CoCo equivalent */
+    case SDLK_LEFTBRACKET:  return '[';
+    case SDLK_RIGHTBRACKET: return ']';
+    case SDLK_BACKSLASH:    return '\\';
     /* Arrow keys */
     case SDLK_UP:    return KEY_UP;
     case SDLK_DOWN:  return KEY_DOWN;
@@ -577,6 +598,27 @@ void sdl_display_add_drop(sdl_display_t *disp, char *filename) {
         SDL_free(filename);
 }
 
+static uint8_t mouse_axis(int pos, int start, int size) {
+    pos -= start;
+    if (pos < 0 || size < 2) return 0;
+    if (pos >= size) return 63;
+    return (uint8_t)(pos * 63 / (size - 1));
+}
+
+static void move_mouse(sdl_display_t *disp, int x, int y) {
+    int w = 0, h = 0;
+    SDL_GetWindowSize(disp->window, &w, &h);
+    SDL_Rect area = picture_area(w, h);
+    disp->mouse_x = mouse_axis(x, area.x, area.w);
+    disp->mouse_y = mouse_axis(y, area.y, area.h);
+}
+
+static void toggle_full_screen(sdl_display_t *disp) {
+    bool full = (SDL_GetWindowFlags(disp->window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+    if (SDL_SetWindowFullscreen(disp->window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP) < 0)
+        fprintf(stderr, "Can't change to or from full screen: %s\n", SDL_GetError());
+}
+
 int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
     if (!disp) return 0;
     *key_down = false;
@@ -589,8 +631,7 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
             *quit = true;
             return 0;
         case SDL_MOUSEMOTION:
-            disp->mouse_x = ev.motion.x;
-            disp->mouse_y = ev.motion.y;
+            move_mouse(disp, ev.motion.x, ev.motion.y);
             break;
         case SDL_CONTROLLERDEVICEADDED:
             open_pad(disp);
@@ -630,6 +671,20 @@ int sdl_display_poll(sdl_display_t *disp, bool *key_down, bool *quit) {
                 update_title(disp);
                 break;
             }
+            if (ev.key.keysym.sym == SDLK_F4) {
+                toggle_full_screen(disp);
+                break;
+            }
+            if (ev.key.keysym.sym == SDLK_F10) {
+                disp->reset = (ev.key.keysym.mod & KMOD_SHIFT) ? SDL_DISPLAY_POWER_CYCLE
+                                                              : SDL_DISPLAY_RESET;
+                break;
+            }
+            if (ev.key.keysym.sym == SDLK_v && (ev.key.keysym.mod & (KMOD_CTRL | KMOD_GUI))) {
+                SDL_free(disp->paste);
+                disp->paste = SDL_GetClipboardText();
+                break;
+            }
             uint8_t joy = joystick_key(disp, ev.key.keysym.scancode);
             if (joy) {
                 disp->joy_keys[ev.key.keysym.scancode] = joy;
@@ -667,17 +722,21 @@ char *sdl_display_take_drop(sdl_display_t *disp) {
     return file;
 }
 
+char *sdl_display_take_paste(sdl_display_t *disp) {
+    char *text = disp->paste;
+    disp->paste = NULL;
+    return text;
+}
+
+sdl_display_reset_t sdl_display_take_reset(sdl_display_t *disp) {
+    sdl_display_reset_t reset = disp->reset;
+    disp->reset = SDL_DISPLAY_NO_RESET;
+    return reset;
+}
+
 static void read_mouse_joystick(const sdl_display_t *disp, uint8_t *x, uint8_t *y, bool *fire) {
-    int win_w = COCO_SCREEN_W * COCO_SCALE;
-    int win_h = COCO_SCREEN_H * COCO_SCALE;
-    int mx = disp->mouse_x;
-    int my = disp->mouse_y;
-    if (mx < 0) mx = 0;
-    if (mx >= win_w) mx = win_w - 1;
-    if (my < 0) my = 0;
-    if (my >= win_h) my = win_h - 1;
-    *x = (uint8_t)(mx * 63 / (win_w - 1));
-    *y = (uint8_t)(my * 63 / (win_h - 1));
+    *x = disp->mouse_x;
+    *y = disp->mouse_y;
     *fire = disp->mouse_button;
 }
 
