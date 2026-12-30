@@ -19,6 +19,7 @@ static void usage(const char *prog) {
     fprintf(stderr, "  -hex            Force Intel HEX format\n");
     fprintf(stderr, "  -bin            Force DECB .bin format\n");
     fprintf(stderr, "  -exec ADDR     Set execution address (hex)\n");
+    fprintf(stderr, "  -6309           Emulate a Hitachi 6309 instead of a 6809\n");
     fprintf(stderr, "  -coco           Enable CoCo hardware emulation\n");
     fprintf(stderr, "  -roms DIR      Look for the BASIC ROMs in DIR (implies -coco)\n");
     fprintf(stderr, "  -nodisk        Don't load Disk BASIC automatically (implies -coco)\n");
@@ -40,6 +41,7 @@ int main(int argc, char *argv[]) {
     monitor_t mon;
 
     bool coco_mode = false;
+    bool use_6309 = false;
     bool start_in_monitor = false;
     load_format_t fmt = LOAD_FMT_AUTO;
     const char *filename = NULL;
@@ -71,6 +73,8 @@ int main(int argc, char *argv[]) {
             i++;
             exec_addr = (uint16_t)strtoul(argv[i], NULL, 16);
             has_exec = true;
+        } else if (strcmp(argv[i], "-6309") == 0) {
+            use_6309 = true;
         } else if (strcmp(argv[i], "-coco") == 0) {
             coco_mode = true;
         } else if (strcmp(argv[i], "-basic") == 0 && i + 1 < argc) {
@@ -113,8 +117,8 @@ int main(int argc, char *argv[]) {
     }
 
     /* Find the system ROMs, unless -basic says exactly which set to use.
-     * With no arguments at all, boot the CoCo if Color BASIC is available. */
-    if ((coco_mode || argc == 1) && !basic_rom) {
+     * With no arguments (but maybe -6309), boot the CoCo if Color BASIC is available. */
+    if ((coco_mode || argc == 1 + use_6309) && !basic_rom) {
         rom_dirs_t dirs;
         romfind_default_dirs(&dirs, roms_dir, argv[0]);
 
@@ -144,6 +148,7 @@ int main(int argc, char *argv[]) {
     if (coco_mode) {
         coco_init(&coco, &cpu, &bus);
         cpu_init(&cpu, &bus);
+        cpu.is_6309 = use_6309;
 
         /* Load ROMs */
         if (basic_rom)
@@ -169,6 +174,7 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "Warning: -rom is only used in CoCo mode; add -coco\n");
         uart_init(&uart, &bus, UART_DEFAULT_BASE);
         cpu_init(&cpu, &bus);
+        cpu.is_6309 = use_6309;
         cpu_reset(&cpu);
         monitor_init(&mon, &cpu, &bus);
     }

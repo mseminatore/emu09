@@ -75,9 +75,37 @@ static uint16_t *idx_reg(cpu_t *cpu, uint8_t pb) {
     return &cpu->x; /* unreachable */
 }
 
+static bool is_native(const cpu_t *cpu) {
+    return (cpu->md & MD_NM) != 0;
+}
+
+/* The 6309 uses some postbytes that make no sense with a normal index register
+ * for indexing with W: ,W  n,W  ,W++ and ,--W, each also indirect */
+static bool is_w_postbyte(uint8_t pb) {
+    return (pb & 0x9F) == 0x8F || (pb & 0x9F) == 0x90;
+}
+
+static uint16_t ea_indexed_w(cpu_t *cpu, uint8_t pb, int *extra_cycles) {
+    uint16_t ea = CPU_W(cpu);
+    *extra_cycles = 1;
+    switch ((pb >> 5) & 3) {
+    case 0: *extra_cycles = 0; break;                                        /* ,W */
+    case 1: ea = (uint16_t)(ea + fetch16(cpu)); *extra_cycles = 2; break;    /* n,W */
+    case 2: CPU_SET_W(cpu, (uint16_t)(ea + 2)); break;                       /* ,W++ */
+    case 3: ea = (uint16_t)(ea - 2); CPU_SET_W(cpu, ea); break;              /* ,--W */
+    }
+    if (pb & 0x10) {
+        ea = bus_read16(cpu->bus, ea);
+        *extra_cycles += 3;
+    }
+    return ea;
+}
+
 /* Return effective address for indexed mode, add extra cycles */
 static uint16_t ea_indexed(cpu_t *cpu, int *extra_cycles) {
     uint8_t pb = fetch8(cpu);
+    if (cpu->is_6309 && is_w_postbyte(pb))
+        return ea_indexed_w(cpu, pb, extra_cycles);
     uint16_t *reg = idx_reg(cpu, pb);
     uint16_t ea = 0;
     *extra_cycles = 0;
@@ -119,6 +147,17 @@ static uint16_t ea_indexed(cpu_t *cpu, int *extra_cycles) {
             ea = (uint16_t)(*reg + (int8_t)cpu->a);
             *extra_cycles = 1;
             break;
+        case 0x07: /* E,R (6309) */
+        case 0x0A: /* F,R (6309) */
+        case 0x0E: /* W,R (6309) */
+            if (cpu->is_6309) {
+                int mode = pb & 0x0F;
+                uint16_t off = mode == 0x07 ? (uint16_t)(int8_t)cpu->e
+                             : mode == 0x0A ? (uint16_t)(int8_t)cpu->f : CPU_W(cpu);
+                ea = (uint16_t)(*reg + off);
+                *extra_cycles = 1;
+            }
+            break;
         case 0x08: /* 8-bit offset,R */
             ea = (uint16_t)(*reg + (int8_t)fetch8(cpu));
             *extra_cycles = 1;
@@ -158,6 +197,10 @@ static uint16_t ea_indexed(cpu_t *cpu, int *extra_cycles) {
         } else if (indirect && (pb & 0x0F) == 0x0F) {
             ea = bus_read16(cpu->bus, ea);
         }
+        if (is_native(cpu)) {
+            static const uint8_t saved[16] = { 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 2, 0, 2, 0, 1 };
+            *extra_cycles -= saved[pb & 0x0F];
+        }
     }
     return ea;
 }
@@ -176,7 +219,7 @@ static uint16_t get_reg(cpu_t *cpu, int id) {
     case REG_B:  return cpu->b;
     case REG_CC: return cpu->cc;
     case REG_DP: return cpu->dp;
-    default:     return 0xFF;
+    default:     return 0xFFFF; /* no such register on the 6809 */
     }
 }
 
@@ -225,6 +268,22 @@ static int pull_regs(cpu_t *cpu, uint16_t *sp, uint8_t post, bool is_s) {
     }
     if (post & 0x80) { cpu->pc = pull16(cpu, sp); cycles += 2; }
     return cycles;
+}
+
+/* Save and restore everything, as interrupts do. The caller sets CC. */
+static void push_state(cpu_t *cpu) {
+    push_regs(cpu, &cpu->s, 0xF8, true);
+    if (is_native(cpu))
+        push16(cpu, &cpu->s, CPU_W(cpu));
+    push_regs(cpu, &cpu->s, 0x07, true);
+}
+
+/* All but CC, which RTI has already pulled */
+static void pull_state(cpu_t *cpu) {
+    pull_regs(cpu, &cpu->s, 0x06, true);
+    if (is_native(cpu))
+        CPU_SET_W(cpu, pull16(cpu, &cpu->s));
+    pull_regs(cpu, &cpu->s, 0xF8, true);
 }
 
 /* ---- ALU operations (8-bit) ---- */
@@ -365,8 +424,8 @@ static uint8_t op_clr(cpu_t *cpu) {
 
 /* ---- ALU operations (16-bit) ---- */
 
-static uint16_t op_add16(cpu_t *cpu, uint16_t a, uint16_t b) {
-    uint32_t r = (uint32_t)a + b;
+static uint16_t op_adc16(cpu_t *cpu, uint16_t a, uint16_t b, bool carry) {
+    uint32_t r = (uint32_t)a + b + carry;
     CC_PUT(cpu, CC_C, r & 0x10000);
     uint16_t result = (uint16_t)r;
     CC_PUT(cpu, CC_V, ((a ^ b ^ 0x8000) & (a ^ result)) & 0x8000);
@@ -374,13 +433,21 @@ static uint16_t op_add16(cpu_t *cpu, uint16_t a, uint16_t b) {
     return result;
 }
 
-static uint16_t op_sub16(cpu_t *cpu, uint16_t a, uint16_t b) {
-    uint32_t r = (uint32_t)a - b;
+static uint16_t op_add16(cpu_t *cpu, uint16_t a, uint16_t b) {
+    return op_adc16(cpu, a, b, false);
+}
+
+static uint16_t op_sbc16(cpu_t *cpu, uint16_t a, uint16_t b, bool borrow) {
+    uint32_t r = (uint32_t)a - b - borrow;
     CC_PUT(cpu, CC_C, r & 0x10000);
     uint16_t result = (uint16_t)r;
     CC_PUT(cpu, CC_V, ((a ^ b) & (a ^ result)) & 0x8000);
     set_nz16(cpu, result);
     return result;
+}
+
+static uint16_t op_sub16(cpu_t *cpu, uint16_t a, uint16_t b) {
+    return op_sbc16(cpu, a, b, false);
 }
 
 static void op_cmp16(cpu_t *cpu, uint16_t a, uint16_t b) {
@@ -397,6 +464,8 @@ static uint16_t op_ld16(cpu_t *cpu, uint16_t val) {
 
 static bool branch_cond(cpu_t *cpu, uint8_t cond) {
     bool taken;
+    /* "Less than" for signed numbers: N and V differ */
+    bool less = !CC_TST(cpu, CC_N) != !CC_TST(cpu, CC_V);
     switch (cond & 0x0F) {
     case 0x0: taken = true; break;                                       /* BRA */
     case 0x1: taken = false; break;                                      /* BRN */
@@ -410,14 +479,10 @@ static bool branch_cond(cpu_t *cpu, uint8_t cond) {
     case 0x9: taken = CC_TST(cpu, CC_V) != 0; break;                    /* BVS */
     case 0xA: taken = !CC_TST(cpu, CC_N); break;                        /* BPL */
     case 0xB: taken = CC_TST(cpu, CC_N) != 0; break;                    /* BMI */
-    case 0xC: taken = !(CC_TST(cpu, CC_N) ^ CC_TST(cpu, CC_V)); break;  /* BGE */
-    case 0xD: taken = (CC_TST(cpu, CC_N) ^ CC_TST(cpu, CC_V)) != 0; break; /* BLT */
-    case 0xE: /* BGT */
-        taken = !CC_TST(cpu, CC_Z) && !(CC_TST(cpu, CC_N) ^ CC_TST(cpu, CC_V));
-        break;
-    case 0xF: /* BLE */
-        taken = CC_TST(cpu, CC_Z) || (CC_TST(cpu, CC_N) ^ CC_TST(cpu, CC_V));
-        break;
+    case 0xC: taken = !less; break;                                        /* BGE */
+    case 0xD: taken = less; break;                                         /* BLT */
+    case 0xE: taken = !CC_TST(cpu, CC_Z) && !less; break;               /* BGT */
+    case 0xF: taken = CC_TST(cpu, CC_Z) || less; break;                 /* BLE */
     default: taken = false;
     }
     return taken;
@@ -463,6 +528,8 @@ void cpu_init(cpu_t *cpu, struct bus_t *bus) {
 
 void cpu_reset(cpu_t *cpu) {
     cpu->dp = 0;
+    cpu->md = 0;
+    cpu->repeating = false;
     cpu->cc = CC_I | CC_F;
     cpu->halted = false;
     cpu->wait_irq = false;
@@ -492,23 +559,29 @@ void cpu_set_halt(cpu_t *cpu, bool active) {
 }
 
 static int handle_interrupts(cpu_t *cpu) {
+    int native_cycles = is_native(cpu) ? 3 : 0;
+
     /* NMI — highest priority, edge-triggered */
     if (cpu->nmi_pending) {
         cpu->nmi_pending = false;
         if (!cpu->cwai) {
             CC_SET(cpu, CC_E);
-            push_regs(cpu, &cpu->s, 0xFF, true);
+            push_state(cpu);
         }
         cpu->cwai = false;
         CC_SET(cpu, CC_I);
         CC_SET(cpu, CC_F);
         cpu->pc = bus_read16(cpu->bus, 0xFFFC);
-        return 19;
+        return 19 + native_cycles;
     }
 
     /* FIRQ — level-triggered */
     if (cpu->firq_line && !CC_TST(cpu, CC_F)) {
-        if (!cpu->cwai) {
+        bool entire = (cpu->md & MD_FM) != 0; /* 6309 only */
+        if (!cpu->cwai && entire) {
+            CC_SET(cpu, CC_E);
+            push_state(cpu);
+        } else if (!cpu->cwai) {
             CC_CLR(cpu, CC_E);
             push16(cpu, &cpu->s, cpu->pc);
             push8(cpu, &cpu->s, cpu->cc);
@@ -517,19 +590,19 @@ static int handle_interrupts(cpu_t *cpu) {
         CC_SET(cpu, CC_I);
         CC_SET(cpu, CC_F);
         cpu->pc = bus_read16(cpu->bus, 0xFFF6);
-        return 10;
+        return (entire ? 19 : 10) + native_cycles;
     }
 
     /* IRQ — level-triggered */
     if (cpu->irq_line && !CC_TST(cpu, CC_I)) {
         if (!cpu->cwai) {
             CC_SET(cpu, CC_E);
-            push_regs(cpu, &cpu->s, 0xFF, true);
+            push_state(cpu);
         }
         cpu->cwai = false;
         CC_SET(cpu, CC_I);
         cpu->pc = bus_read16(cpu->bus, 0xFFF8);
-        return 19;
+        return 19 + native_cycles;
     }
 
     return 0;
@@ -546,9 +619,10 @@ static bool wait_is_over(const cpu_t *cpu) {
     return cpu->firq_line || cpu->irq_line;
 }
 
-/* Execute one instruction and return its cycle count */
-static int execute(cpu_t *cpu) {
-    uint8_t opcode = fetch8(cpu);
+/* Execute an instruction that the 6809 has, and return its cycle count on the
+ * 6809, or 0 if there is no such instruction. The opcode has been fetched;
+ * prefix is $10, $11 or 0. */
+static int execute_6809(cpu_t *cpu, uint8_t prefix, uint8_t opcode) {
     int cycles = 0;
     int extra = 0;
     addr_mode_t mode;
@@ -557,9 +631,7 @@ static int execute(cpu_t *cpu) {
     uint8_t post;
 
     /* Page 2 prefix ($10) */
-    if (opcode == 0x10) {
-        opcode = fetch8(cpu);
-
+    if (prefix == 0x10) {
         /* Long branches: $102x */
         if ((opcode & 0xF0) == 0x20) {
             int16_t off = (int16_t)fetch16(cpu);
@@ -569,7 +641,7 @@ static int execute(cpu_t *cpu) {
             } else {
                 if (branch_cond(cpu, opcode)) {
                     cpu->pc = (uint16_t)(cpu->pc + off);
-                    cycles = 6;
+                    cycles = is_native(cpu) ? 5 : 6;
                 }
             }
             return cycles;
@@ -646,21 +718,18 @@ static int execute(cpu_t *cpu) {
         /* SWI2 */
         case 0x3F:
             CC_SET(cpu, CC_E);
-            push_regs(cpu, &cpu->s, 0xFF, true);
+            push_state(cpu);
             cpu->pc = bus_read16(cpu->bus, 0xFFF4);
-            cycles = 20;
+            cycles = is_native(cpu) ? 22 : 20;
             return cycles;
 
         default:
-            /* unimplemented page 2 opcode */
-            return 2;
+            return 0;
         }
     }
 
     /* Page 3 prefix ($11) */
-    if (opcode == 0x11) {
-        opcode = fetch8(cpu);
-
+    if (prefix == 0x11) {
         switch (opcode) {
         /* CMPU */
         case 0x83: mode = MODE_IMM; goto do_cmpu;
@@ -687,13 +756,13 @@ static int execute(cpu_t *cpu) {
         /* SWI3 */
         case 0x3F:
             CC_SET(cpu, CC_E);
-            push_regs(cpu, &cpu->s, 0xFF, true);
+            push_state(cpu);
             cpu->pc = bus_read16(cpu->bus, 0xFFF2);
-            cycles = 20;
+            cycles = is_native(cpu) ? 22 : 20;
             return cycles;
 
         default:
-            return 2;
+            return 0;
         }
     }
 
@@ -775,6 +844,8 @@ static int execute(cpu_t *cpu) {
             CC_PUT(cpu, CC_C, CC_TST(cpu, CC_C) || (t & 0x100));
             cpu->a = (uint8_t)t;
             set_nz8(cpu, cpu->a);
+            /* Officially undefined; this is what real chips do */
+            CC_PUT(cpu, CC_V, !CC_TST(cpu, CC_C) != !(cpu->a & 0x80));
         }
         cycles = 2; break;
     case 0x1A: /* ORCC */
@@ -786,7 +857,6 @@ static int execute(cpu_t *cpu) {
     case 0x1D: /* SEX */
         cpu->a = (cpu->b & 0x80) ? 0xFF : 0x00;
         set_nz16(cpu, CPU_D(cpu));
-        CC_CLR(cpu, CC_V);
         cycles = 2; break;
     case 0x1E: /* EXG */
         post = fetch8(cpu);
@@ -856,8 +926,8 @@ static int execute(cpu_t *cpu) {
         { cpu->cc = pull8(cpu, &cpu->s);
           cycles = 6;
           if (CC_TST(cpu, CC_E)) {
-              pull_regs(cpu, &cpu->s, 0xFE, true);
-              cycles = 15;
+              cycles = is_native(cpu) ? 17 : 15;
+              pull_state(cpu);
           } else {
               cpu->pc = pull16(cpu, &cpu->s);
           }
@@ -866,10 +936,10 @@ static int execute(cpu_t *cpu) {
     case 0x3C: /* CWAI */
         cpu->cc &= fetch8(cpu);
         CC_SET(cpu, CC_E);
-        push_regs(cpu, &cpu->s, 0xFF, true);
+        push_state(cpu);
         cpu->cwai = true;
         cpu->wait_irq = true;
-        cycles = 20; break;
+        cycles = is_native(cpu) ? 22 : 20; break;
     case 0x3D: /* MUL */
         { uint16_t result = (uint16_t)cpu->a * cpu->b;
           CPU_SET_D(cpu, result);
@@ -878,11 +948,11 @@ static int execute(cpu_t *cpu) {
         cycles = 11; break;
     case 0x3F: /* SWI */
         CC_SET(cpu, CC_E);
-        push_regs(cpu, &cpu->s, 0xFF, true);
+        push_state(cpu);
         CC_SET(cpu, CC_I);
         CC_SET(cpu, CC_F);
         cpu->pc = bus_read16(cpu->bus, 0xFFFA);
-        cycles = 19; break;
+        cycles = is_native(cpu) ? 21 : 19; break;
 
     /* ===== 0x40-0x4F: Inherent A ===== */
     case 0x40: cpu->a = op_neg(cpu, cpu->a); cycles = 2; break;
@@ -1153,16 +1223,595 @@ static int execute(cpu_t *cpu) {
     case 0xFF: ea = ea_extended(cpu); bus_write16(cpu->bus, ea, cpu->u); set_nz16(cpu, cpu->u); CC_CLR(cpu, CC_V); cycles = 6; break;
 
     default:
-        /* illegal / unimplemented opcode */
-        cycles = 2;
-        break;
+        return 0;
     }
 
     return cycles;
 }
 
+/* ---- Hitachi 6309 ----
+ *
+ * Where the published descriptions disagree, this follows the behaviour that
+ * the 6809Decoder project measured on real chips:
+ * https://github.com/hoglet67/6809Decoder/wiki/Undocumented-6309-Behaviours */
+
+/* Illegal instruction or division by zero. Handlers read MD to see which. */
+static int trap_6309(cpu_t *cpu, uint8_t md_flag) {
+    cpu->md |= md_flag;
+    CC_SET(cpu, CC_E);
+    push_state(cpu);
+    cpu->pc = bus_read16(cpu->bus, 0xFFF0);
+    return is_native(cpu) ? 22 : 20;
+}
+
+static bool is_8bit_reg(int id) {
+    return id >= REG_A;
+}
+
+/* A register as TFR and EXG see it: 8-bit ones appear in both halves */
+static uint16_t get_reg_6309(cpu_t *cpu, int id) {
+    switch (id) {
+    case REG_W:     return CPU_W(cpu);
+    case REG_V:     return cpu->v;
+    case REG_E:     return (uint16_t)(cpu->e * 0x101);
+    case REG_F:     return (uint16_t)(cpu->f * 0x101);
+    case REG_ZERO:
+    case REG_ZERO2: return 0;
+    default: {
+        uint16_t val = get_reg(cpu, id);
+        return is_8bit_reg(id) ? (uint16_t)(val * 0x101) : val;
+    }
+    }
+}
+
+/* A, E and DP take the high half of the value; B, F and CC the low half */
+static void set_reg_6309(cpu_t *cpu, int id, uint16_t val) {
+    switch (id) {
+    case REG_W:     CPU_SET_W(cpu, val); break;
+    case REG_V:     cpu->v = val; break;
+    case REG_E:     cpu->e = (uint8_t)(val >> 8); break;
+    case REG_F:     cpu->f = (uint8_t)val; break;
+    case REG_ZERO:
+    case REG_ZERO2: break;
+    case REG_A:
+    case REG_DP:    set_reg(cpu, id, val >> 8); break;
+    default:        set_reg(cpu, id, val); break;
+    }
+}
+
+/* ADDR, ADCR, SUBR, SBCR, ANDR, ORR, EORR, CMPR */
+static void op_register(cpu_t *cpu, int op) {
+    uint8_t post = fetch8(cpu);
+    int src = post >> 4;
+    int dst = post & 0x0F;
+    bool wide = !is_8bit_reg(dst);
+    bool carry = (op & 1) && CC_TST(cpu, CC_C);
+    uint8_t half = cpu->cc & CC_H; /* not affected */
+    uint16_t a = get_reg_6309(cpu, dst);
+    uint16_t b = get_reg_6309(cpu, src);
+    uint16_t result;
+
+    /* An 8-bit source for a 16-bit operation stands for the pair it is in */
+    if (wide) {
+        switch (src) {
+        case REG_A: case REG_B: b = CPU_D(cpu); break;
+        case REG_E: case REG_F: b = CPU_W(cpu); break;
+        case REG_CC: b = cpu->cc; break;
+        case REG_DP: b = (uint16_t)(cpu->dp << 8); break;
+        default: break;
+        }
+    }
+
+    switch (op) {
+    case 0: case 1:
+        result = wide ? op_adc16(cpu, a, b, carry)
+                      : op_add8(cpu, (uint8_t)a, (uint8_t)b, op == 1);
+        break;
+    case 4: case 5: case 6:
+        result = op == 4 ? (a & b) : op == 5 ? (a | b) : (a ^ b);
+        result = wide ? op_ld16(cpu, result) : op_ld8(cpu, (uint8_t)result);
+        break;
+    default: /* SUBR, SBCR, CMPR */
+        if (op == 7)
+            carry = false;
+        result = wide ? op_sbc16(cpu, a, b, carry)
+                      : op_sub8(cpu, (uint8_t)a, (uint8_t)b, op == 3);
+        break;
+    }
+    cpu->cc = (uint8_t)((cpu->cc & ~CC_H) | half);
+
+    if (op == 7)
+        return;
+    if (dst == REG_CC) {
+        /* The result goes in first, then the flags are set on top of it */
+        uint8_t changed = CC_N | CC_Z | CC_V | (op < 4 ? CC_C : 0);
+        cpu->cc = (uint8_t)(result | (cpu->cc & changed));
+    } else {
+        set_reg_6309(cpu, dst, wide ? result : (uint16_t)(result * 0x101));
+    }
+}
+
+/* Operations on D or W: false if there is no such one */
+static bool op_unary16(cpu_t *cpu, int op, uint16_t *reg) {
+    uint16_t val = *reg;
+    uint16_t r = val;
+    bool carry = CC_TST(cpu, CC_C) != 0;
+
+    switch (op) {
+    case 0x0: r = op_sub16(cpu, 0, val); break;                       /* NEG */
+    case 0x3: r = op_ld16(cpu, (uint16_t)~val); CC_SET(cpu, CC_C); break; /* COM */
+    case 0x4: r = val >> 1; break;                                    /* LSR */
+    case 0x6: r = (uint16_t)((val >> 1) | (carry << 15)); break;      /* ROR */
+    case 0x7: r = (uint16_t)((val >> 1) | (val & 0x8000)); break;     /* ASR */
+    case 0x8: r = (uint16_t)(val << 1); break;                        /* ASL */
+    case 0x9: r = (uint16_t)((val << 1) | carry); break;              /* ROL */
+    case 0xA: r = (uint16_t)(val - 1); CC_PUT(cpu, CC_V, val == 0x8000); break; /* DEC */
+    case 0xC: r = (uint16_t)(val + 1); CC_PUT(cpu, CC_V, val == 0x7FFF); break; /* INC */
+    case 0xD: CC_CLR(cpu, CC_V); break;                               /* TST */
+    case 0xF: r = op_clr(cpu); break;                                 /* CLR */
+    default:  return false;
+    }
+    if (op == 0x4 || op == 0x6 || op == 0x7)
+        CC_PUT(cpu, CC_C, val & 1);
+    if (op == 0x8 || op == 0x9) {
+        CC_PUT(cpu, CC_C, val & 0x8000);
+        CC_PUT(cpu, CC_V, (val ^ r) & 0x8000);
+    }
+    set_nz16(cpu, r);
+    *reg = r;
+    return true;
+}
+
+static uint32_t get_q(const cpu_t *cpu) {
+    return ((uint32_t)CPU_D(cpu) << 16) | CPU_W(cpu);
+}
+
+static void set_q(cpu_t *cpu, uint32_t val) {
+    CPU_SET_D(cpu, (uint16_t)(val >> 16));
+    CPU_SET_W(cpu, (uint16_t)val);
+}
+
+/* On real chips Z only looks at the top half of a 32-bit value, and V is left
+ * alone */
+static void set_nz_q(cpu_t *cpu, uint32_t val) {
+    set_nz16(cpu, (uint16_t)(val >> 16));
+}
+
+static int op_muld(cpu_t *cpu, uint16_t operand) {
+    int32_t result = (int32_t)(int16_t)CPU_D(cpu) * (int16_t)operand;
+    /* Each change of sign takes a cycle */
+    int cycles = (CPU_D(cpu) >> 15) + (operand >> 15);
+    if (cycles == 1)
+        cycles = 2;
+    set_q(cpu, (uint32_t)result);
+    set_nz_q(cpu, (uint32_t)result);
+    return cycles;
+}
+
+/* DIVD and DIVQ divide the sizes of the numbers, then correct the signs. They
+ * return the quotient and change the dividend to the remainder. If the quotient
+ * has too many bits, *dividend becomes positive and false is returned. */
+static bool divide(cpu_t *cpu, uint32_t *dividend, uint32_t divisor, int bits,
+                   uint32_t *quotient, int *cycles) {
+    uint32_t sign = 1u << (2 * bits - 1);
+    uint32_t mask = sign | (sign - 1);
+    uint32_t half = 1u << (bits - 1);
+    bool negative = (*dividend & sign) != 0;
+    bool opposite = negative;
+
+    *cycles = 0;
+    if (negative) {
+        *dividend = (0u - *dividend) & mask;
+        ++*cycles;
+    }
+    if (divisor & half) {
+        divisor = half * 2 - divisor;
+        opposite = !opposite;
+        ++*cycles;
+    }
+
+    *quotient = *dividend / divisor;
+    if (*quotient >= half * 2) {
+        CC_PUT(cpu, CC_N, negative);
+        CC_CLR(cpu, CC_Z);
+        CC_SET(cpu, CC_V);
+        CC_CLR(cpu, CC_C);
+        return false;
+    }
+
+    *dividend %= divisor;
+    if (negative)
+        *dividend = 0u - *dividend;
+    CC_PUT(cpu, CC_C, *quotient & 1);
+    CC_PUT(cpu, CC_V, *quotient & half);
+    if (opposite && !(*quotient & half))
+        *quotient = 0u - *quotient;
+    CC_PUT(cpu, CC_N, *quotient & half);
+    CC_PUT(cpu, CC_Z, *quotient == 0);
+    return true;
+}
+
+static int trap_division(cpu_t *cpu) {
+    CC_CLR(cpu, CC_N);
+    CC_SET(cpu, CC_Z);
+    CC_CLR(cpu, CC_V);
+    trap_6309(cpu, MD_DZ);
+    return is_native(cpu) ? 0 : -2;
+}
+
+/* These return the difference from the usual number of cycles */
+static int op_divd(cpu_t *cpu, uint8_t divisor) {
+    uint32_t value = CPU_D(cpu);
+    uint32_t quotient;
+    int cycles;
+
+    if (divisor == 0)
+        return trap_division(cpu);
+    if (!divide(cpu, &value, divisor, 8, &quotient, &cycles)) {
+        CPU_SET_D(cpu, (uint16_t)value);
+        return cycles - 13;
+    }
+    cpu->a = (uint8_t)value;
+    cpu->b = (uint8_t)quotient;
+    return CC_TST(cpu, CC_V) ? cycles - 1 : cycles;
+}
+
+static int op_divq(cpu_t *cpu, uint16_t divisor) {
+    uint32_t value = get_q(cpu);
+    uint32_t quotient;
+    int cycles;
+
+    if (divisor == 0)
+        return trap_division(cpu) - 8;
+    if (!divide(cpu, &value, divisor, 16, &quotient, &cycles)) {
+        set_q(cpu, value);
+        return cycles - 21;
+    }
+    CPU_SET_D(cpu, (uint16_t)value);
+    CPU_SET_W(cpu, (uint16_t)quotient);
+    return cycles;
+}
+
+/* BAND, BIAND, BOR, BIOR, BEOR, BIEOR, LDBT, STBT: one bit of A, B or CC, and
+ * one bit of a direct page byte */
+static void op_bit_transfer(cpu_t *cpu, int op) {
+    uint8_t post = fetch8(cpu);
+    uint16_t ea = ea_direct(cpu);
+    uint8_t mem = bus_read8(cpu->bus, ea);
+    uint8_t none = 0;
+    uint8_t *regs[4] = { &cpu->cc, &cpu->a, &cpu->b, &none };
+    uint8_t *reg = regs[post >> 6];
+    int mem_bit = (post >> 3) & 7;
+    int reg_bit = post & 7;
+    int m = (mem >> mem_bit) & 1;
+    int r = (*reg >> reg_bit) & 1;
+
+    if (op == 7) {
+        bus_write8(cpu->bus, ea, (uint8_t)((mem & ~(1 << mem_bit)) | (r << mem_bit)));
+        return;
+    }
+    if (op == 1 || op == 3 || op == 5)
+        m = !m;
+    switch (op) {
+    case 0: case 1: r &= m; break;
+    case 2: case 3: r |= m; break;
+    case 4: case 5: r ^= m; break;
+    default:        r = m; break;
+    }
+    *reg = (uint8_t)((*reg & ~(1 << reg_bit)) | (r << reg_bit));
+}
+
+/* TFM: move one byte, and stay on the instruction until W is 0 */
+static int op_tfm(cpu_t *cpu, int op) {
+    static const int8_t src_step[4] = { 1, -1, 1, 0 };
+    static const int8_t dst_step[4] = { 1, -1, 0, 1 };
+    uint8_t post = fetch8(cpu);
+    int src = post >> 4;
+    int dst = post & 0x0F;
+    uint16_t count = CPU_W(cpu);
+
+    CC_PUT(cpu, CC_Z, count == 0);
+    if (src > REG_S || dst > REG_S)
+        return trap_6309(cpu, MD_IL) + 3;
+    if (count == 0)
+        return 6;
+
+    uint16_t addr = get_reg(cpu, src);
+    uint8_t val = bus_read8(cpu->bus, addr);
+    set_reg(cpu, src, (uint16_t)(addr + src_step[op]));
+    addr = get_reg(cpu, dst); /* may be the same register */
+    bus_write8(cpu->bus, addr, val);
+    set_reg(cpu, dst, (uint16_t)(addr + dst_step[op]));
+    CPU_SET_W(cpu, (uint16_t)(count - 1));
+    cpu->pc -= 3;
+    cpu->repeating = true;
+    return 3;
+}
+
+/* Cycles by addressing mode, given those for the direct mode */
+static int mode_cycles(addr_mode_t mode, int direct, int extra) {
+    return mode == MODE_IMM ? direct - 2 : mode == MODE_EXT ? direct + 1 : direct + extra;
+}
+
+static int execute_6309_page1(cpu_t *cpu, uint8_t opcode) {
+    int row = opcode >> 4;
+    int col = opcode & 0x0F;
+    int extra;
+
+    /* OIM, AIM, EIM, TIM: an immediate value and a memory byte */
+    if ((row == 0 || row == 6 || row == 7) &&
+        (col == 0x1 || col == 0x2 || col == 0x5 || col == 0xB)) {
+        uint8_t imm = fetch8(cpu);
+        uint16_t ea = effective_addr(cpu, row == 0 ? MODE_DIR : row == 6 ? MODE_IDX : MODE_EXT,
+                                     &extra);
+        uint8_t val = bus_read8(cpu->bus, ea);
+        val = col == 0x1 ? op_or(cpu, val, imm)
+            : col == 0x5 ? op_eor(cpu, val, imm) : op_and(cpu, val, imm);
+        if (col != 0xB)
+            bus_write8(cpu->bus, ea, val);
+        return (col == 0xB ? 4 : 6) + (row != 0) + extra;
+    }
+
+    switch (opcode) {
+    case 0x14: /* SEXW */
+        CPU_SET_D(cpu, (cpu->e & 0x80) ? 0xFFFF : 0);
+        CC_PUT(cpu, CC_N, cpu->e & 0x80);
+        CC_PUT(cpu, CC_Z, CPU_W(cpu) == 0);
+        return 4;
+    case 0x1E: { /* EXG */
+        uint8_t post = fetch8(cpu);
+        uint16_t first = get_reg_6309(cpu, post >> 4);
+        uint16_t second = get_reg_6309(cpu, post & 0x0F);
+        set_reg_6309(cpu, post >> 4, second);
+        set_reg_6309(cpu, post & 0x0F, first);
+        return 8;
+    }
+    case 0x1F: { /* TFR */
+        uint8_t post = fetch8(cpu);
+        set_reg_6309(cpu, post & 0x0F, get_reg_6309(cpu, post >> 4));
+        return 6;
+    }
+    case 0xCD: { /* LDQ immediate */
+        uint32_t high = fetch16(cpu);
+        set_q(cpu, (high << 16) | fetch16(cpu));
+        set_nz_q(cpu, get_q(cpu));
+        return 5;
+    }
+    default:
+        return 0;
+    }
+}
+
+static int execute_6309_page2(cpu_t *cpu, uint8_t opcode) {
+    int row = opcode >> 4;
+    int col = opcode & 0x0F;
+    addr_mode_t mode = (addr_mode_t)(row & 3);
+    int extra;
+    uint16_t d = CPU_D(cpu);
+    uint16_t w = CPU_W(cpu);
+
+    if (row == 3 && col < 8) {
+        op_register(cpu, col);
+        return 4;
+    }
+    switch (opcode) {
+    case 0x38: push16(cpu, &cpu->s, w); return 6;                    /* PSHSW */
+    case 0x39: CPU_SET_W(cpu, pull16(cpu, &cpu->s)); return 6;       /* PULSW */
+    case 0x3A: push16(cpu, &cpu->u, w); return 6;                    /* PSHUW */
+    case 0x3B: CPU_SET_W(cpu, pull16(cpu, &cpu->u)); return 6;       /* PULUW */
+    default: break;
+    }
+
+    if (row == 4) {
+        if (!op_unary16(cpu, col, &d))
+            return 0;
+        CPU_SET_D(cpu, d);
+        return 3;
+    }
+    if (row == 5) {
+        if (col == 0x0 || col == 0x7 || col == 0x8 || !op_unary16(cpu, col, &w))
+            return 0;
+        CPU_SET_W(cpu, w);
+        return 3;
+    }
+
+    if (row >= 0xD && (col == 0xC || col == 0xD)) { /* LDQ, STQ */
+        uint16_t ea = effective_addr(cpu, mode, &extra);
+        if (col == 0xC) {
+            uint32_t high = bus_read16(cpu->bus, ea);
+            set_q(cpu, (high << 16) | bus_read16(cpu->bus, (uint16_t)(ea + 2)));
+        } else {
+            bus_write16(cpu->bus, ea, CPU_D(cpu));
+            bus_write16(cpu->bus, (uint16_t)(ea + 2), CPU_W(cpu));
+        }
+        set_nz_q(cpu, get_q(cpu));
+        return mode_cycles(mode, 8, extra);
+    }
+
+    if (row < 0x8 || row > 0xB || col > 0xB || col == 0x3 || opcode == 0x87)
+        return 0;
+    if (col == 0x7) { /* STW */
+        uint16_t ea = effective_addr(cpu, mode, &extra);
+        w = CPU_W(cpu); /* the address may have changed it */
+        bus_write16(cpu->bus, ea, w);
+        op_ld16(cpu, w);
+        return mode_cycles(mode, 6, extra);
+    }
+
+    bool carry = CC_TST(cpu, CC_C) != 0;
+    uint16_t operand = read_operand16(cpu, mode, &extra);
+    w = CPU_W(cpu);
+    switch (col) {
+    case 0x0: CPU_SET_W(cpu, op_sub16(cpu, w, operand)); break;
+    case 0x1: op_cmp16(cpu, w, operand); break;
+    case 0x2: CPU_SET_D(cpu, op_sbc16(cpu, d, operand, carry)); break;
+    case 0x4: CPU_SET_D(cpu, op_ld16(cpu, d & operand)); break;
+    case 0x5: op_ld16(cpu, d & operand); break;
+    case 0x6: CPU_SET_W(cpu, op_ld16(cpu, operand)); return mode_cycles(mode, 6, extra);
+    case 0x8: CPU_SET_D(cpu, op_ld16(cpu, d ^ operand)); break;
+    case 0x9: CPU_SET_D(cpu, op_adc16(cpu, d, operand, carry)); break;
+    case 0xA: CPU_SET_D(cpu, op_ld16(cpu, d | operand)); break;
+    case 0xB: CPU_SET_W(cpu, op_add16(cpu, w, operand)); break;
+    }
+    return mode_cycles(mode, 7, extra);
+}
+
+static int execute_6309_page3(cpu_t *cpu, uint8_t opcode) {
+    int row = opcode >> 4;
+    int col = opcode & 0x0F;
+    addr_mode_t mode = (addr_mode_t)(row & 3);
+    int extra;
+
+    if (row == 3 && col < 8) {
+        op_bit_transfer(cpu, col);
+        return col == 7 ? 8 : 7;
+    }
+    if (row == 3 && col < 0xC)
+        return op_tfm(cpu, col - 8);
+    if (opcode == 0x3C) { /* BITMD: tests the trap flags, and clears those */
+        uint8_t tested = fetch8(cpu) & (MD_IL | MD_DZ);
+        CC_PUT(cpu, CC_Z, !(cpu->md & tested));
+        cpu->md &= (uint8_t)~tested;
+        return 4;
+    }
+    if (opcode == 0x3D) { /* LDMD */
+        uint8_t modes = fetch8(cpu) & (MD_NM | MD_FM);
+        cpu->md = (uint8_t)((cpu->md & ~(MD_NM | MD_FM)) | modes);
+        return 5;
+    }
+
+    uint8_t *reg = (row == 4 || (row >= 0x8 && row <= 0xB)) ? &cpu->e : &cpu->f;
+    if (row == 4 || row == 5) {
+        switch (col) {
+        case 0x3: *reg = op_com(cpu, *reg); return 3;
+        case 0xA: *reg = op_dec(cpu, *reg); return 3;
+        case 0xC: *reg = op_inc(cpu, *reg); return 3;
+        case 0xD: op_tst(cpu, *reg); return 3;
+        case 0xF: *reg = op_clr(cpu); return 3;
+        default:  return 0;
+        }
+    }
+    if (row < 8)
+        return 0;
+
+    if (row <= 0xB && col >= 0xE) { /* DIVQ, MULD */
+        uint16_t operand = read_operand16(cpu, mode, &extra);
+        if (col == 0xE)
+            return mode_cycles(mode, 36, extra) + op_divq(cpu, operand);
+        return mode_cycles(mode, 30, extra) + op_muld(cpu, operand);
+    }
+    bool is_store = col == 0x7 && mode != MODE_IMM;
+    bool is_divd = col == 0xD && row <= 0xB;
+    if (!is_store && !is_divd && col != 0x0 && col != 0x1 && col != 0x6 && col != 0xB)
+        return 0;
+
+    uint16_t ea = mode == MODE_IMM ? cpu->pc++ : effective_addr(cpu, mode, &extra);
+    if (mode == MODE_IMM)
+        extra = 0;
+    if (is_store) {
+        bus_write8(cpu->bus, ea, *reg);
+        op_ld8(cpu, *reg);
+        return mode_cycles(mode, 5, extra);
+    }
+    uint8_t operand = bus_read8(cpu->bus, ea);
+    if (is_divd)
+        return mode_cycles(mode, 27, extra) + op_divd(cpu, operand);
+    switch (col) {
+    case 0x0: *reg = op_sub8(cpu, *reg, operand, false); break;
+    case 0x1: op_cmp8(cpu, *reg, operand); break;
+    case 0x6: *reg = op_ld8(cpu, operand); break;
+    default:  *reg = op_add8(cpu, *reg, operand, false); break;
+    }
+    return mode_cycles(mode, 5, extra);
+}
+
+/* How many cycles fewer an instruction takes in native mode. Indexed addressing
+ * and instructions that save all the registers are not counted here. */
+static int native_saving(uint8_t prefix, uint8_t opcode) {
+    int row = opcode >> 4;
+    int col = opcode & 0x0F;
+
+    switch (row) {
+    case 0x0: case 0x6: case 0x7:
+        if (col == 0x1 || col == 0x2 || col == 0x5 || col == 0xB)
+            return 0;
+        return (row != 6) + (col == 0xD);
+    case 0x1: {
+        static const uint8_t saving[16] = { 0, 0, 1, 1, 0, 0, 1, 2, 0, 1, 0, 0, 0, 1, 3, 2 };
+        return saving[col];
+    }
+    case 0x2:
+        return 0;
+    case 0x3:
+        if (prefix == 0x11)
+            return col < 8;
+        if (prefix == 0x10)
+            return 0;
+        return col == 0xA ? 2 : (col >= 4 && col <= 7) || col == 0x9 || col == 0xD;
+    case 0x4: case 0x5:
+        return 1;
+    default: {
+        bool memory16 = col == 0x3 || (col == 0xC && row <= 0xB); /* 16-bit arithmetic */
+        if (prefix == 0x10 && row <= 0xB)
+            memory16 = col <= 0xC && col != 0x6 && col != 0x7;
+        bool jump = !prefix && (opcode == 0x8D || opcode == 0xAD);
+        return (row & 1) + (memory16 || jump);
+    }
+    }
+}
+
+/* True if the next instruction uses an indexed mode that doesn't exist */
+static bool has_illegal_index(cpu_t *cpu, uint8_t prefix, uint8_t opcode) {
+    int row = opcode >> 4;
+    bool indexed = row == 0xA || row == 0xE ||
+                   (!prefix && (row == 6 || (opcode >= 0x30 && opcode <= 0x33)));
+    if (!indexed)
+        return false;
+
+    int col = opcode & 0x0F;
+    bool after_imm = row == 6 && (col == 0x1 || col == 0x2 || col == 0x5 || col == 0xB);
+    uint8_t pb = bus_read8(cpu->bus, (uint16_t)(cpu->pc + after_imm));
+    return (pb & 0x9F) == 0x92 || ((pb & 0x9F) == 0x9F && pb != 0x9F);
+}
+
+static int execute_6309(cpu_t *cpu, uint8_t prefix, uint8_t opcode) {
+    /* The instruction may be the one that changes the mode */
+    bool native = is_native(cpu);
+
+    if (has_illegal_index(cpu, prefix, opcode)) {
+        cpu->pc++;
+        return trap_6309(cpu, MD_IL);
+    }
+
+    int cycles = prefix == 0x10 ? execute_6309_page2(cpu, opcode)
+               : prefix == 0x11 ? execute_6309_page3(cpu, opcode)
+                                : execute_6309_page1(cpu, opcode);
+    if (cycles == 0 && !(prefix == 0x10 && opcode == 0x20))
+        cycles = execute_6809(cpu, prefix, opcode);
+    if (cycles == 0)
+        return trap_6309(cpu, MD_IL);
+    return native ? cycles - native_saving(prefix, opcode) : cycles;
+}
+
+/* Execute one instruction and return its cycle count */
+static int execute(cpu_t *cpu) {
+    uint8_t prefix = 0;
+    uint8_t opcode = fetch8(cpu);
+    if (opcode == 0x10 || opcode == 0x11) {
+        prefix = opcode;
+        opcode = fetch8(cpu);
+    }
+
+    if (cpu->is_6309)
+        return execute_6309(cpu, prefix, opcode);
+    int cycles = execute_6809(cpu, prefix, opcode);
+    return cycles ? cycles : 2; /* no such instruction: skip it */
+}
+
 int cpu_step(cpu_t *cpu) {
     int cycles;
+
+    cpu->repeating = false;
 
     if (cpu->wait_irq && wait_is_over(cpu))
         cpu->wait_irq = false;

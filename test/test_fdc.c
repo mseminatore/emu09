@@ -87,6 +87,18 @@ static void test_layouts(void) {
     for (int i = 0; i < 256; i++) bus_write8(&bus, 0xFF4B, 0xEE);
     TESTEX("Writing side 1 leaves side 0 alone",
            first_byte(&bus, side1, 1, 2) == 0xEE && first_byte(&bus, side0, 1, 2) == 37);
+    first_byte(&bus, side0, 1, 3);
+    bus_write8(&bus, 0xFF48, 0x80);       /* Read Sector */
+    bus_write8(&bus, 0xFF40, side1);
+    TESTEX("The side can be selected just after the command", bus_read8(&bus, 0xFF4B) == 56);
+    bus_write8(&bus, 0xFF40, side0);
+    for (int i = 1; i < 255; i++) bus_read8(&bus, 0xFF4B);
+    TESTEX("but not once data has been read", bus_read8(&bus, 0xFF4B) == 56);
+    bus_write8(&bus, 0xFF48, 0xA0);       /* Write Sector */
+    bus_write8(&bus, 0xFF40, side1);
+    for (int i = 0; i < 256; i++) bus_write8(&bus, 0xFF4B, 0xDD);
+    TESTEX("Also for writing", first_byte(&bus, side1, 1, 3) == 0xDD &&
+           first_byte(&bus, side0, 1, 3) == 38);
 
     create_image("\x0A\x01\x01\x00", 4, 4 * 10);
     fdc_mount_disk(&fdc, 0, TEST_DSK);

@@ -5,13 +5,14 @@
 #include "disasm.h"
 
 static bus_t bus;
+static bool is_6309;
 
 /* Disassembly of these bytes at $1000 */
 static bool shows(const char *bytes, int count, const char *text) {
     char buf[64];
     memset(bus.ram, 0, sizeof(bus.ram));
     memcpy(&bus.ram[0x1000], bytes, (size_t)count);
-    int length = disasm_instruction(&bus, 0x1000, buf, sizeof(buf));
+    int length = disasm_instruction(&bus, is_6309, 0x1000, buf, sizeof(buf));
     if (length == count && strcmp(buf, text) == 0)
         return true;
     printf("\n  got '%s' (%d bytes), expected '%s' (%d bytes)\n", buf, length, text, count);
@@ -34,13 +35,17 @@ static bool length_matches_cpu(const uint8_t *code) {
     char buf[64];
     memset(bus.ram, 0, sizeof(bus.ram));
     memcpy(&bus.ram[0x1000], code, 5);
-    int length = disasm_instruction(&bus, 0x1000, buf, sizeof(buf));
+    int length = disasm_instruction(&bus, is_6309, 0x1000, buf, sizeof(buf));
 
     cpu_init(&cpu, &bus);
+    cpu.is_6309 = is_6309;
     cpu.pc = 0x1000;
     cpu.s = cpu.u = cpu.x = cpu.y = 0x4000;
     cpu.cc = CC_I | CC_F;
+    cpu.md = 0;
     cpu_step(&cpu);
+    if (cpu.md) /* the 6309 trapped it: the disassembler should know */
+        return strstr(buf, "???") || strstr(buf, "TFM   ?") || strstr(buf, "DIV");
     if (cpu.pc == 0x1000 + length)
         return true;
     printf("\n  %02X %02X %02X: '%s' is %d bytes, CPU uses %d\n",
@@ -48,9 +53,39 @@ static bool length_matches_cpu(const uint8_t *code) {
     return false;
 }
 
+static void test_lengths(void) {
+    SUITE("Lengths agree with the CPU");
+    bool ok = true;
+    for (int op = 0; op < 256; op++) {
+        uint8_t code[5] = { (uint8_t)op, 0x84, 0, 0, 0 };
+        if (op == 0x35 || op == 0x37) code[1] = 0x06; /* don't pull PC */
+        if (op == 0x1E || op == 0x1F) code[1] = 0x89;
+        if (op != 0x10 && op != 0x11 && !jumps(0, op) && !length_matches_cpu(code))
+            ok = false;
+    }
+    TESTEX("One-byte opcodes", ok);
+    ok = true;
+    for (int prefix = 0x10; prefix <= 0x11; prefix++) {
+        for (int op = 0; op < 256; op++) {
+            uint8_t code[5] = { (uint8_t)prefix, (uint8_t)op, 0x84, 0, 0 };
+            if (!jumps(1, op) && !length_matches_cpu(code))
+                ok = false;
+        }
+    }
+    TESTEX("Opcodes after $10 and $11", ok);
+    ok = true;
+    for (int postbyte = 0; postbyte < 256; postbyte++) {
+        uint8_t code[5] = { 0xA6, (uint8_t)postbyte, 0, 0, 0 };
+        if (!length_matches_cpu(code))
+            ok = false;
+    }
+    TESTEX("Indexed postbytes", ok);
+}
+
 void test_disasm_main(void) {
     MODULE("Disassembler");
     bus_init(&bus);
+    is_6309 = false;
 
     SUITE("Instruction text");
     SHOWS("\x86\x41", "LDA   #$41");
@@ -86,30 +121,31 @@ void test_disasm_main(void) {
     SHOWS("\x10\x03", "???  ($10 $03)");
     SHOWS("\x11\xC3", "???  ($11 $C3)");
 
-    SUITE("Lengths agree with the CPU");
-    bool ok = true;
-    for (int op = 0; op < 256; op++) {
-        uint8_t code[5] = { (uint8_t)op, 0x84, 0, 0, 0 };
-        if (op == 0x35 || op == 0x37) code[1] = 0x06; /* don't pull PC */
-        if (op == 0x1E || op == 0x1F) code[1] = 0x89;
-        if (op != 0x10 && op != 0x11 && !jumps(0, op) && !length_matches_cpu(code))
-            ok = false;
-    }
-    TESTEX("One-byte opcodes", ok);
-    ok = true;
-    for (int prefix = 0x10; prefix <= 0x11; prefix++) {
-        for (int op = 0; op < 256; op++) {
-            uint8_t code[5] = { (uint8_t)prefix, (uint8_t)op, 0x84, 0, 0 };
-            if (!jumps(1, op) && !length_matches_cpu(code))
-                ok = false;
-        }
-    }
-    TESTEX("Opcodes after $10 and $11", ok);
-    ok = true;
-    for (int postbyte = 0; postbyte < 256; postbyte++) {
-        uint8_t code[5] = { 0xA6, (uint8_t)postbyte, 0, 0, 0 };
-        if (!length_matches_cpu(code))
-            ok = false;
-    }
-    TESTEX("Indexed postbytes", ok);
+    test_lengths();
+
+    is_6309 = true;
+    SUITE("6309 instructions");
+    SHOWS("\xCD\x12\x34\x56\x78", "LDQ   #$12345678");
+    SHOWS("\x14", "SEXW");
+    SHOWS("\x1F\x6C", "TFR   W,0");
+    SHOWS("\x62\x7F\x84", "AIM   #$7F,,X");
+    SHOWS("\x72\x7F\xFF\x22", "AIM   #$7F,$FF22");
+    SHOWS("\x10\x30\x12", "ADDR  X,Y");
+    SHOWS("\x10\x38", "PSHSW");
+    SHOWS("\x10\x5F", "CLRW");
+    SHOWS("\x10\x86\x12\x34", "LDW   #$1234");
+    SHOWS("\x10\xED\xCF", "STQ   ,W++");
+    SHOWS("\x11\x86\x12", "LDE   #$12");
+    SHOWS("\x11\xD7\x12", "STF   $12");
+    SHOWS("\x11\x38\x12", "TFM   X+,Y+");
+    SHOWS("\x11\x3D\x01", "LDMD  #$01");
+    SHOWS("\x11\x36\x69\x40", "LDBT  A,5,1,$40");
+    SHOWS("\x11\x37\x4D\x40", "STBT  A,5,1,$40");
+    SHOWS("\x11\x8E\x12\x34", "DIVQ  #$1234");
+    SHOWS("\xA6\x87", "LDA   E,X");
+    SHOWS("\xA6\xB0\x00\x10", "LDA   [16,W]");
+    SHOWS("\x4E", "???  ($4E)");
+    SHOWS("\x8E\x12\x34", "LDX   #$1234");
+    test_lengths();
+    is_6309 = false;
 }

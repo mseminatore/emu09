@@ -268,6 +268,11 @@ static void fdc_cmd_force_interrupt(fdc_t *fdc, uint8_t cmd) {
         fdc_set_intrq(fdc, true);
 }
 
+/* The drive 3 line doubles as side select for the other drives */
+static int fdc_selected_side(const fdc_t *fdc) {
+    return fdc_selected_drive(fdc) != 3 && (fdc->dskreg & DSKREG_DRIVE3) ? 1 : 0;
+}
+
 static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
     fdc->command = cmd;
     /* Clear state from any in-progress transfer */
@@ -277,8 +282,7 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
     fdc->drq_pending = false;
     fdc->completion_delay = 0;
     fdc->cur_drive = fdc_selected_drive(fdc);
-    /* The drive 3 line doubles as side select for the other drives */
-    fdc->cur_side = fdc->cur_drive != 3 && (fdc->dskreg & DSKREG_DRIVE3) ? 1 : 0;
+    fdc->cur_side = fdc_selected_side(fdc);
 
     uint8_t type = cmd & 0xF0;
 
@@ -316,6 +320,18 @@ static void fdc_execute_command(fdc_t *fdc, uint8_t cmd) {
             break;
         }
     }
+}
+
+/* A real disk takes a while to reach the data, so a program can still select the
+ * side after giving the command, as NitrOS-9's boot loader does. Here the data
+ * is ready at once: start again if none of it has been used. */
+static void fdc_drive_changed(fdc_t *fdc) {
+    bool waiting = fdc->formatting ? fdc->format_count == FDC_TRACK_BYTES
+                                   : fdc->buf_len > 0 && fdc->buf_pos == 0;
+    int drive = fdc_selected_drive(fdc);
+    if (waiting && drive >= 0 &&
+        (drive != fdc->cur_drive || fdc_selected_side(fdc) != fdc->cur_side))
+        fdc_execute_command(fdc, fdc->command);
 }
 
 /* After a whole sector: true if a multiple-sector command goes on with the next
@@ -391,6 +407,7 @@ static void fdc_device_write(void *ctx, uint16_t addr, uint8_t val) {
     switch (addr & 0x0F) {
     case 0x00: /* $FF40 — DSKREG control latch */
         fdc->dskreg = val;
+        fdc_drive_changed(fdc);
         break;
 
     case 0x08: /* $FF48 — Command register */

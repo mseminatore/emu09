@@ -44,6 +44,7 @@ emu09 -coco -basic roms/bas11.rom -extbasic roms/extbas10.rom   # boot Color BAS
 emu09 -basic roms/bas11.rom -extbasic roms/extbas10.rom \
       -cartridge roms/disk11.rom -disk mydisk.dsk     # Disk BASIC + floppy image
 emu09 -monitor                                        # start in the debug monitor
+emu09 -6309 -disk nitros9.dsk                         # Hitachi 6309 CPU instead of the 6809
 ```
 
 `-basic`, `-extbasic`, `-cartridge`, `-disk`, `-cas`, `-roms`, and `-nodisk` all imply `-coco` mode. Without `-basic`, `romfind.c` finds the system ROMs by conventional name and checks their contents. ROMs are not checked into the repo (`.gitignore`d) — see README for where to source `bas11.rom`/`extbas10.rom`. `.DSK` images are created/managed with the companion [dsktools](https://github.com/mseminatore/dsktools) project.
@@ -55,14 +56,14 @@ Once running, type `h` at the `emu09>` monitor prompt for the command list (`s` 
 ```
 src/
 ├── main.c            CLI entry point, argument parsing
-├── cpu.h / cpu.c     6809 CPU core: all addressing modes, ALU ops, interrupts (IRQ/FIRQ/NMI), CWAI/SYNC
+├── cpu.h / cpu.c     6809 CPU core: all addressing modes, ALU ops, interrupts (IRQ/FIRQ/NMI), CWAI/SYNC; Hitachi 6309 when `cpu.is_6309` is set
 ├── bus.h / bus.c     Memory bus: device registration, ROM regions/protection, RAM address folding
 ├── coco.h / coco.c   CoCo machine integration — wires PIA/SAM/VDG/keyboard/FDC onto the bus, ROM mirroring, tick loop
 ├── monitor.h / .c    Interactive debug monitor (step, breakpoints, register/memory inspection)
 ├── romfind.h / .c    Finds Color/Extended/Disk BASIC ROMs by conventional name
 ├── throttle.h / .c   Paces frames in real time (all builds)
 ├── loader.h / .c     Intel HEX and DECB .bin file loaders (auto-detected by extension/content)
-├── disasm.h / .c     6809 disassembler
+├── disasm.h / .c     6809/6309 disassembler
 └── devices/
     ├── uart.h/.c        Memory-mapped UART, standalone (non-CoCo) mode only
     ├── pia.h/.c         MC6821 PIA — generic, instantiated twice (PIA0: keyboard/joystick/vsync and hsync IRQ; PIA1: sound/VDG mode/FIRQ)
@@ -77,12 +78,16 @@ src/
 test/
 ├── testy/            Vendored test framework (github.com/mseminatore/testy)
 ├── test_all.c        Registers every test module — add new modules here
-└── test_<x>.c        Per-module tests (cpu, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard, throttle, disasm, sound)
+└── test_<x>.c        Per-module tests (cpu, 6309, bus, pia, sam, loader, fdc, romfind, cassette, coco, keyboard, throttle, disasm, sound)
 ```
 
 Devices attach to the bus via `bus_register_device(bus, start, end, ctx, read_fn, write_fn)` (`src/bus.h`) — an address-range + context pointer + read/write callback pair, dispatched by `bus_read8`/`bus_write8`. In CoCo mode `coco.c` registers PIA0, PIA1, SAM, keyboard, and FDC this way; in standalone mode only the UART is registered. ROM regions are tracked separately (`bus_load_rom`/`bus_is_rom`) and are write-protected. In CoCo mode the ROM at `$8000-$BFFF` lives in `coco_t.sys_rom`, apart from the RAM under it, so SAM all-RAM mode works; `$C000-$FEFF` mirrors `$8000-$BEFF` and `$FFE0-$FFFF` mirrors `$BFE0-$BFFF`, with cartridge ROM overriding the `$C000` mirror.
 
 The CPU core (`cpu.c`) is machine-agnostic and only depends on the bus interface — it has no knowledge of CoCo-specific devices. Machine time is `coco_t.half_cycles`, advanced by `coco_step()` according to the SAM speed setting; use it, not `cpu->cycles`, for anything timed. `coco.c` is the integration point that ticks devices each cycle and routes PIA0/PIA1 interrupt lines to IRQ/FIRQ.
+
+The 6309 (`-6309`) shares the 6809 code: `execute_6309()` handles the opcodes that differ and passes the rest to `execute_6809()`. `cpu_init()` clears `is_6309`, so set it afterwards. TFM copies one byte per `cpu_step()` and leaves PC on the instruction (`cpu->repeating`), so interrupts can come in between. Where documents disagree, flags and timing follow measurements on real chips; the comments in `cpu.c` say which.
+
+The FDC transfers data as soon as a command is given, with no rotation delay. A program may still change the drive or side in DSKREG before it takes the first byte (`fdc_drive_changed`, `fdc.c`); NitrOS-9's boot loader does.
 
 Two known correctness traps documented in `BUILDING_A_COCO_EMULATOR.md`: a macro double-evaluation bug in a CPU register-set macro, and subtle PIA CA2/CB2 edge-detection semantics — read that file before touching interrupt or PIA edge-detect logic.
 

@@ -7,6 +7,7 @@ This project provides a Motorola 6809 CPU emulator written in C. It includes an 
 ## Basic Features
 
 - **Full 6809 instruction set** — all addressing modes, ALU ops, branches, stack ops, MUL, DAA, SEX, EXG, TFR, LEA, page 2/3 prefixed opcodes, and cycle counting
+- **Hitachi 6309 option** — `-6309` adds its extra registers and instructions, native mode, and the trap for illegal instructions and division by zero
 - **Interactive debug monitor** — single-step, breakpoints, register/memory inspection, disassembly
 - **File loaders** — Intel HEX (`.hex`, `.ihx`) and CoCo DECB binary (`.bin`) with auto-detection
 - **CoCo 1/2 hardware emulation** — PIA (MC6821 ×2), SAM (MC6883), VDG (MC6847), keyboard matrix
@@ -78,6 +79,7 @@ emu09 [options] [file]
 | `-cartridge FILE`   | Load cartridge ROM at `$C000` (implies `-coco`)  |
 | `-disk FILE`        | Mount a `.DSK` floppy disk image (implies `-coco`). Repeat for drives 1-3 |
 | `-cas FILE`         | Mount a `.CAS` cassette image, creating it if needed (implies `-coco`) |
+| `-6309`             | Use a Hitachi 6309 CPU instead of the 6809      |
 | `-monitor`          | Start in debug monitor (default: auto-run)      |
 | `-h`                | Show help                                      |
 
@@ -192,7 +194,7 @@ dropped together fill drives 0-3.
 
 ### Register Names
 
-`A`, `B`, `D`, `X`, `Y`, `U`, `S`, `PC`, `DP`, `CC`
+`A`, `B`, `D`, `X`, `Y`, `U`, `S`, `PC`, `DP`, `CC`, and with `-6309` also `E`, `F`, `W`, `V`, `MD`
 
 ### Example Session
 
@@ -314,6 +316,14 @@ RUN
 ```
 
 OS-9 writes to its disks, so use a copy.
+
+NitrOS-9 comes in versions for the 6809 and the 6309. The 6309 disks need `-6309`; without it they stop during startup:
+
+```bash
+emu09 -6309 -disk nitros9-6309-disk1.dsk -disk nitros9-6309-disk2.dsk
+```
+
+`cputype` then reports a 6309 in native mode. Use the CoCo 1/2 (Level 1) disks: Level 2 needs a CoCo 3.
 
 ## Known Limitations
 

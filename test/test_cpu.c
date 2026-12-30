@@ -299,4 +299,40 @@ void test_cpu_main(void) {
         cpu_step(&c);
         TESTEX("SYNC continues on a masked interrupt", c.pc == 0x2002);
     }
+
+    SUITE("Signed numbers");
+    {
+        static const struct { uint8_t opcode; const char *name; } branches[4] = {
+            { 0x2C, "BGE" }, { 0x2D, "BLT" }, { 0x2E, "BGT" }, { 0x2F, "BLE" }
+        };
+        bool ok = true;
+        bus_init(&bus);
+        cpu_init(&cpu, &bus);
+        bus.ram[0x1000] = 0x81; /* CMPA */
+        bus.ram[0x1003] = 0x10;
+        for (int n = 0; n < 0x40000; n++) {
+            int8_t a = (int8_t)n;
+            int8_t b = (int8_t)(n >> 8);
+            int which = n >> 16;
+            bool expected = which == 0 ? a >= b : which == 1 ? a < b : which == 2 ? a > b : a <= b;
+            cpu.a = (uint8_t)a;
+            bus.ram[0x1001] = (uint8_t)b;
+            bus.ram[0x1002] = branches[which].opcode;
+            cpu.pc = 0x1000;
+            cpu_step(&cpu);
+            cpu_step(&cpu);
+            if (ok && cpu.pc != (expected ? 0x1014 : 0x1004)) {
+                printf("\n  %d %s %d is wrong\n", a, branches[which].name, b);
+                ok = false;
+            }
+        }
+        TESTEX("BGE, BLT, BGT and BLE are right after every comparison", ok);
+
+        bus.ram[0x1000] = 0x1D; /* SEX */
+        cpu.pc = 0x1000;
+        cpu.b = 0x80;
+        cpu.cc = CC_V;
+        cpu_step(&cpu);
+        TESTEX("SEX leaves V alone", CPU_D(&cpu) == 0xFF80 && cpu.cc == (CC_N | CC_V));
+    }
 }

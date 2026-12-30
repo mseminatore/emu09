@@ -70,6 +70,7 @@ add_executable(emu09_tests
     test/test_romfind.c
     test/test_cassette.c
     test/test_disasm.c
+    test/test_6309.c
     test/test_sound.c
     test/test_coco.c
     test/test_keyboard.c

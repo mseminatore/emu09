@@ -49,6 +49,16 @@ static void print_cc(uint8_t cc) {
         (cc & CC_C) ? 'C' : '.');
 }
 
+/* The registers that only the 6309 has */
+static void print_6309(const cpu_t *cpu) {
+    printf("E=%02X F=%02X W=%04X  V=%04X  MD=%02X [%s%s%s%s]\n",
+           cpu->e, cpu->f, CPU_W(cpu), cpu->v, cpu->md,
+           (cpu->md & MD_NM) ? "native mode" : "6809 mode",
+           (cpu->md & MD_FM) ? ", FIRQ saves all" : "",
+           (cpu->md & MD_IL) ? ", illegal instruction" : "",
+           (cpu->md & MD_DZ) ? ", division by 0" : "");
+}
+
 static void cmd_registers(monitor_t *mon, const char *args) {
     cpu_t *cpu = mon->cpu;
 
@@ -70,6 +80,11 @@ static void cmd_registers(monitor_t *mon, const char *args) {
             else if (strcmp(reg, "PC") == 0) cpu->pc = (uint16_t)val;
             else if (strcmp(reg, "DP") == 0) cpu->dp = (uint8_t)val;
             else if (strcmp(reg, "CC") == 0) cpu->cc = (uint8_t)val;
+            else if (cpu->is_6309 && strcmp(reg, "E") == 0) cpu->e = (uint8_t)val;
+            else if (cpu->is_6309 && strcmp(reg, "F") == 0) cpu->f = (uint8_t)val;
+            else if (cpu->is_6309 && strcmp(reg, "W") == 0) CPU_SET_W(cpu, (uint16_t)val);
+            else if (cpu->is_6309 && strcmp(reg, "V") == 0) cpu->v = (uint16_t)val;
+            else if (cpu->is_6309 && strcmp(reg, "MD") == 0) cpu->md = (uint8_t)val;
             else { printf("Unknown register: %s\n", reg); return; }
             printf("%s = $%X\n", reg, val);
             return;
@@ -82,10 +97,12 @@ static void cmd_registers(monitor_t *mon, const char *args) {
            cpu->u, cpu->s, cpu->dp, cpu->cc);
     print_cc(cpu->cc);
     printf("]  cycles=%llu\n", (unsigned long long)cpu->cycles);
+    if (cpu->is_6309)
+        print_6309(cpu);
 
     /* show current instruction */
     char disbuf[64];
-    disasm_instruction(mon->bus, cpu->pc, disbuf, sizeof(disbuf));
+    disasm_instruction(mon->bus, mon->cpu->is_6309, cpu->pc, disbuf, sizeof(disbuf));
     printf("%04X: %s\n", cpu->pc, disbuf);
 }
 
@@ -104,11 +121,11 @@ static void cmd_disasm(monitor_t *mon, const char *args) {
 
     char buf[64];
     for (int i = 0; i < count; i++) {
-        int len = disasm_instruction(mon->bus, addr, buf, sizeof(buf));
+        int len = disasm_instruction(mon->bus, mon->cpu->is_6309, addr, buf, sizeof(buf));
 
         /* show hex bytes */
         printf("%04X: ", addr);
-        for (int j = 0; j < 4; j++) {
+        for (int j = 0; j < 5; j++) {
             if (j < len)
                 printf("%02X ", bus_read8(mon->bus, (uint16_t)(addr + j)));
             else
@@ -167,9 +184,12 @@ static void cmd_memory(monitor_t *mon, const char *args) {
 
 static void cmd_step(monitor_t *mon) {
     /* A trapped cassette routine runs as a single step, as in cmd_go */
-    int cyc = mon->coco ? coco_step((coco_t *)mon->coco) : cpu_step(mon->cpu);
+    int cyc = 0;
+    do { /* a 6309 block copy goes byte by byte, but is one instruction */
+        cyc += mon->coco ? coco_step((coco_t *)mon->coco) : cpu_step(mon->cpu);
+    } while (mon->cpu->repeating);
     char buf[64];
-    disasm_instruction(mon->bus, mon->cpu->pc, buf, sizeof(buf));
+    disasm_instruction(mon->bus, mon->cpu->is_6309, mon->cpu->pc, buf, sizeof(buf));
     printf("[%d cycles] %04X: %s\n", cyc, mon->cpu->pc, buf);
 
     /* show registers compactly */
@@ -178,6 +198,10 @@ static void cmd_step(monitor_t *mon) {
            mon->cpu->u, mon->cpu->s);
     print_cc(mon->cpu->cc);
     printf("\n");
+    if (mon->cpu->is_6309) {
+        printf("  ");
+        print_6309(mon->cpu);
+    }
 }
 
 static bool check_breakpoint(monitor_t *mon, uint16_t addr) {
@@ -237,7 +261,7 @@ static void cmd_go(monitor_t *mon, const char *args) {
     while (mon->running && !break_requested) {
         if (mon->has_deferred)
             run_deferred_load(mon);
-        if (!first && check_breakpoint(mon, mon->cpu->pc)) {
+        if (!first && !mon->cpu->repeating && check_breakpoint(mon, mon->cpu->pc)) {
             printf("Breakpoint at $%04X\n", mon->cpu->pc);
             break;
         }
@@ -268,7 +292,7 @@ static void cmd_go(monitor_t *mon, const char *args) {
 
     /* show where we stopped */
     char buf[64];
-    disasm_instruction(mon->bus, mon->cpu->pc, buf, sizeof(buf));
+    disasm_instruction(mon->bus, mon->cpu->is_6309, mon->cpu->pc, buf, sizeof(buf));
     printf("%04X: %s\n", mon->cpu->pc, buf);
 }
 

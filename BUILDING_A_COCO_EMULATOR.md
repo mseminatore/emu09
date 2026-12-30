@@ -194,6 +194,18 @@ void signal_handler(int sig) {
    - FRETOP (`$0021-$0022`) — free space top
 3. The user types `EXEC &Haddr` to start the program (equivalent to `CLEAR 200,&Haddr` + `EXEC`)
 
+### 8. Signed Branches: Compare N and V as Booleans
+
+BGE, BLT, BGT and BLE depend on N xor V. The two flags are different bits of CC, so `(cc & N) ^ (cc & V)` is non-zero when both are set, and the branch goes the wrong way. It only shows after a signed overflow with a negative result, so most programs run fine.
+
+**Fix:** `bool less = !(cc & CC_N) != !(cc & CC_V);` and test all 16 combinations of N, Z, V and C.
+
+### 9. Disk Side Selected After the Command
+
+NitrOS-9's boot loader gives the Read Sector command first and selects the side afterwards. On a real drive the sector takes milliseconds to arrive, so this works. An emulator that latches the side with the command and has the data ready at once reads the wrong side.
+
+**Fix:** if the drive or side changes before the first byte is taken, start the command again.
+
 ---
 
 ## VDG Graphics Modes Reference
