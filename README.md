@@ -301,6 +301,20 @@ Tandy Color Computer DECB binary format:
 - **Preamble blocks** (`$00`): 2-byte length + 2-byte load address + data
 - **Postamble** (`$FF`): 2 zero bytes + 2-byte execution address
 
+## OS-9
+
+OS-9 Level One and other disks that start with the `DOS` command work. That command needs Disk BASIC 1.1 (`disk11.rom`). With Disk BASIC 1.0, put the disk in drive 0 and paste this program instead. It loads track 34 at `$2600` and starts it, as `DOS` does:
+
+```basic
+10 FOR I=0 TO 46:READ A:POKE 3584+I,A:NEXT:EXEC 3584
+20 DATA 190,192,6,134,2,167,132,111,1,134,34,167,2,134,1,167
+30 DATA 3,204,38,0,237,4,173,159,192,4,190,192,6,109,6,38
+40 DATA 13,108,4,108,3,166,3,129,19,38,235,126,38,2,57
+RUN
+```
+
+OS-9 writes to its disks, so use a copy.
+
 ## Known Limitations
 
 - **Cassette** — `.CAS` files store bits, not the original signal, so only programs that use the standard 1200/2400 Hz tape format can load and save.

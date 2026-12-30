@@ -6,14 +6,17 @@ void bus_init(bus_t *bus) {
     bus->device_count = 0;
     bus->rom_count = 0;
     bus->ram_accesses = 0;
+    bus->ram_page = 0;
     bus->ram_size = 0; /* no folding by default */
 }
 
-/* Fold RAM address to simulate physical RAM aliasing */
+/* Physical RAM address: folded to simulate aliasing, then moved to the page in use */
 static uint16_t bus_fold_addr(bus_t *bus, uint16_t addr) {
-    if (bus->ram_size && addr < 0x8000)
-        return addr % bus->ram_size;
-    return addr;
+    if (addr >= 0x8000)
+        return addr;
+    if (bus->ram_size)
+        addr %= bus->ram_size;
+    return (uint16_t)(addr + bus->ram_page);
 }
 
 bool bus_register_device(bus_t *bus, uint16_t start, uint16_t end,

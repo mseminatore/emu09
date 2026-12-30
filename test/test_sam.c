@@ -73,4 +73,23 @@ void test_sam_main(void) {
     TESTEX("TY set: all-RAM = true", sam_get_all_ram(&sam) == true);
     bus_write8(&bus, 0xFFDE, 0); /* clear TY */
     TESTEX("TY cleared: all-RAM = false", sam_get_all_ram(&sam) == false);
+
+    SUITE("RAM page");
+
+    sam_reset(&sam);
+    bus_write8(&bus, 0x1234, 0x11);
+    bus_write8(&bus, 0xFFD5, 0x99); /* set P1 */
+    TESTEX("P1 set: other memory at $0000-$7FFF", bus_read8(&bus, 0x1234) == 0);
+    TESTEX("Register writes don't reach it", bus_read8(&bus, 0x7FD5) == 0);
+    bus_write8(&bus, 0x1234, 0x22);
+    TESTEX("It is the upper 32K", bus.ram[0x9234] == 0x22 && bus.ram[0x1234] == 0x11);
+    bus_write8(&bus, 0xFFDF, 0);    /* set TY */
+    TESTEX("P1 does nothing in all-RAM mode", bus_read8(&bus, 0x1234) == 0x11);
+    bus_write8(&bus, 0xFFDE, 0);
+    TESTEX("and works again after it", bus_read8(&bus, 0x1234) == 0x22);
+    bus_write8(&bus, 0xFFD4, 0);    /* clear P1 */
+    TESTEX("P1 cleared: lower 32K is back", bus_read8(&bus, 0x1234) == 0x11);
+    bus_write8(&bus, 0xFFD5, 0);
+    sam_reset(&sam);
+    TESTEX("Reset brings it back too", bus_read8(&bus, 0x1234) == 0x11);
 }

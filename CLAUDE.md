@@ -66,7 +66,7 @@ src/
 └── devices/
     ├── uart.h/.c        Memory-mapped UART, standalone (non-CoCo) mode only
     ├── pia.h/.c         MC6821 PIA — generic, instantiated twice (PIA0: keyboard/joystick/vsync and hsync IRQ; PIA1: sound/VDG mode/FIRQ)
-    ├── sam.h/.c         MC6883 SAM address multiplexer (set/clear bit-pair registers, write-through to RAM)
+    ├── sam.h/.c         MC6883 SAM address multiplexer (set/clear bit-pair registers; selects the RAM page in `bus_t.ram_page`)
     ├── vdg.h/.c         MC6847 VDG, ANSI terminal rendering fallback
     ├── sdl_display.h/.c SDL2 display backend (text/SG4/CG1-6/RG1-6), built only when EMU09_SDL is defined
     ├── sound.h/.c       SDL2 audio output (44.1kHz); stubs without EMU09_SDL. Sources are mixed in `update_sound()` (`coco.c`)

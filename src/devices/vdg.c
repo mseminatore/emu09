@@ -87,7 +87,7 @@ void vdg_refresh(vdg_t *vdg, bus_t *bus, sam_t *sam) {
     /* Read current video RAM */
     uint8_t screen[VDG_TEXT_SIZE];
     for (int i = 0; i < VDG_TEXT_SIZE; i++)
-        screen[i] = bus_read8(bus, (uint16_t)(vram_base + i));
+        screen[i] = bus->ram[(uint16_t)(vram_base + i)];
 
     /* Check for changes */
     if (!vdg->first_refresh && !vdg->dirty &&

@@ -12,7 +12,7 @@
  * Bit layout (16 bits total):
  *   V0-V2 (3 bits): video display mode
  *   F0-F6 (7 bits): video display offset
- *   P1    (1 bit):  RAM page (not emulated)
+ *   P1    (1 bit):  which 32K of RAM is at $0000-$7FFF (not in all-RAM mode)
  *   R0-R1 (2 bits): MPU rate
  *   M0-M1 (2 bits): memory size
  *   TY    (1 bit):  all-RAM mode (map type)
@@ -25,7 +25,7 @@
 typedef struct {
     uint16_t base_addr;
     uint16_t reg;       /* 16-bit combined register state */
-    struct bus_t *bus;  /* for write-through to RAM */
+    struct bus_t *bus;  /* for selecting the RAM page */
     uint16_t video_addr;   /* video address counter: start of the current row */
     uint8_t  video_repeat; /* scan lines already shown from this row */
 } sam_t;

@@ -532,6 +532,7 @@ static void cmd_sam_status(monitor_t *mon) {
     static const char *const rates[] = { "normal", "double, except RAM", "double", "double" };
     printf("  CPU rate (R0-R1): %d (%s)\n", sam_get_cpu_rate(sam),
            rates[sam_get_cpu_rate(sam)]);
+    printf("  RAM at $0000-$7FFF (P1): %s 32K\n", mon->bus->ram_page ? "upper" : "lower");
     printf("  All-RAM mode (TY): %s\n", sam_get_all_ram(sam) ? "YES" : "NO");
 }
 

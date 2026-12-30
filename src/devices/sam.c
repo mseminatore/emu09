@@ -21,18 +21,21 @@
  */
 
 static uint8_t sam_device_read(void *ctx, uint16_t addr) {
-    sam_t *sam = (sam_t *)ctx;
-    /* SAM is transparent on reads — return underlying RAM */
-    return sam->bus->ram[addr];
+    (void)ctx; (void)addr;
+    return 0xFF; /* the registers can only be written */
+}
+
+/* P1 puts the upper 32K of RAM at $0000-$7FFF. In all-RAM mode it is already in
+ * the map, and P1 does nothing. Video is not affected. */
+static void update_page(sam_t *sam) {
+    sam->bus->ram_page = ((sam->reg & (1 << 10)) && !sam_get_all_ram(sam)) ? 0x8000 : 0;
 }
 
 static void sam_device_write(void *ctx, uint16_t addr, uint8_t val) {
     sam_t *sam = (sam_t *)ctx;
 
-    /* Write-through to RAM (SAM is transparent to data) */
-    sam->bus->ram[addr] = val;
-
-    /* Also update SAM register bits */
+    /* The data doesn't matter, and doesn't go to RAM */
+    (void)val;
     int offset = addr - sam->base_addr;
     int bit = offset / 2;
     if (bit >= SAM_NUM_BITS) return;
@@ -44,18 +47,20 @@ static void sam_device_write(void *ctx, uint16_t addr, uint8_t val) {
         /* even address = clear bit */
         sam->reg &= (uint16_t)~(1 << bit);
     }
+    update_page(sam);
 }
 
 void sam_init(sam_t *sam, bus_t *bus, uint16_t base_addr) {
     sam->base_addr = base_addr;
-    sam_reset(sam);
     sam->bus = bus;
+    sam_reset(sam);
     bus_register_device(bus, base_addr, (uint16_t)(base_addr + (SAM_NUM_BITS * 2) - 1),
                         sam, sam_device_read, sam_device_write);
 }
 
 void sam_reset(sam_t *sam) {
     sam->reg = 0;
+    update_page(sam);
     sam_video_start(sam);
 }
 

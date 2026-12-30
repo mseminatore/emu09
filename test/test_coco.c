@@ -352,6 +352,15 @@ void test_coco_main(void) {
     TESTEX("ROM is intact afterwards", bus_read8(&bus, 0xA000) == 0xA1);
     teardown();
 
+    SUITE("Disk controller halting the CPU");
+    setup();
+    bus_write8(&bus, 0xFF40, 0xA9);       /* halt and NMI enabled, drive 0 (empty) */
+    bus_write8(&bus, 0xFF48, 0x80);       /* read sector: fails at once */
+    TESTEX("The CPU runs after a command ends", !cpu.halted);
+    bus_write8(&bus, 0xFF48, 0xD0);       /* force interrupt, as OS-9 starts with */
+    TESTEX("and is not halted by the next one", !cpu.halted);
+    teardown();
+
     SUITE("Double speed");
     setup();
     coco.sys_rom[0x2000] = 0x12;          /* $A000: NOP */

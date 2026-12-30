@@ -163,8 +163,11 @@ static void fdc_intrq_handler(void *ctx, bool active) {
     coco_t *coco = (coco_t *)ctx;
     /* INTRQ triggers NMI only when NMI enable (DSKREG bit 5) is set.
      * INTRQ also releases HALT — on CoCo hardware the INTRQ signal
-     * resets the HALT flip-flop so the CPU can process the NMI. */
+     * resets the HALT flip-flop so the CPU can process the NMI. It stays
+     * reset until the program sets it again, or the next command would halt
+     * the CPU for good. */
     if (active && (coco->fdc.dskreg & DSKREG_NMI_ENABLE)) {
+        coco->fdc.dskreg &= (uint8_t)~DSKREG_HALT_ENABLE;
         cpu_set_halt(coco->cpu, false);
         cpu_trigger_nmi(coco->cpu);
     }
@@ -710,6 +713,8 @@ static bool trap_cswon(coco_t *coco) {
 }
 
 bool coco_cassette_trap(coco_t *coco) {
+    if (sam_get_all_ram(&coco->sam)) return false; /* not running from ROM */
+
     if (!coco->cassette.fp) {
         /* Warn once if cassette ROM routine is reached without a tape mounted */
         static bool warned = false;
@@ -724,7 +729,6 @@ bool coco_cassette_trap(coco_t *coco) {
         }
         return false;
     }
-    if (sam_get_all_ram(&coco->sam)) return false;
 
     switch (coco->cpu->pc) {
     case CAS_BLKIN_ADDR:   return trap_blkin(coco);
